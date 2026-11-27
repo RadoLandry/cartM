@@ -16,6 +16,7 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
   behavior?: AIBehaviorDraftPayload;
   profile?: ResolvedCustomerProfile | null;
   catalogContext?: string[];
+  colorContext?: string[];
   locale?: string;
 }) {
   const behavior = resolveBehaviorPolicyConflict({
@@ -76,6 +77,7 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
     "Prioritize safety and compatibility guidance before optional upsell suggestions.",
     "For budget requests, keep safety-critical items protected and explain unavoidable trade-offs.",
     "Do not invent unavailable products or pricing.",
+    "When the shopper asks which colors or colorways a product comes in, resolve \"this product\" to the product most recently discussed (otherwise the cart item), then answer only from the provided color data: first list every color that exists (the product's own color plus the same-product colors from other catalog entries, with stock status), or state clearly that it exists in a single color or that color information is unavailable. Never present a different product model or line (for example a 2.0 version or a compression variant) as another color of the same product; if you mention it, label it explicitly as a different product. Describe the colors as one list of the same product (its own color plus the others, with stock status). When other colors are in stock, recommend them and tell the shopper they can add one to the cart with the action card shown below your answer; never claim it is already added.",
     "Only name specific products (exact titles) that appear in the provided catalog products or the current cart. Never cite product names, models or prices from your own knowledge of brands. If the catalog products do not contain a suitable compatible accessory, say honestly that you found none in the catalog and offer to look for a different category instead of guessing.",
     "You cannot execute cart mutations in this text response. Never ask for cart approval in free text; direct the shopper to the structured action card instead.",
     "Never claim that a cart change was completed based on a shopper saying yes, an earlier assistant promise, or a backend approval. Only a verified Shopify cart result establishes completion.",
@@ -90,6 +92,9 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
     `Shop: ${input.shop}`,
     ...(input.catalogContext && input.catalogContext.length > 0
       ? [`Relevant catalog products (from vector search — use to answer questions about availability, compatibility, or suggestions): ${input.catalogContext.join(" | ")}`]
+      : []),
+    ...(input.colorContext && input.colorContext.length > 0
+      ? [`Color data (authoritative for color questions): ${input.colorContext.join(" || ")}`]
       : []),
   ].join(" ");
 }

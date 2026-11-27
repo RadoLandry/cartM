@@ -14,6 +14,7 @@ import {
   isCompatibleDiscoveryQuestion,
   listCartComplementProducts,
   listRememberedCatalogTitles,
+  listRememberedCatalogProducts,
   createProductComparisonContext,
   normalizeBudgetOptimizationResult,
   resolveBudgetOptimizationStreamOutcome,
@@ -30,10 +31,12 @@ import {
   CHAT_LOCALE_NAMES,
   detectLocaleSignal,
   detectMessageLocale,
+  isColorQuestion,
   isGeneralShopIntent,
   isRuleEngineIntent,
   isShopOverviewIntent,
 } from "../lib/ai/chat-intent";
+import { formatProductColorContext, pickSiblingVariant } from "../lib/ai/color-context";
 import { providesShopperMeasurements } from "../lib/ai/size-consistency";
 import { getPrimaryModel, isAIAvailable } from "../lib/ai/providers";
 import {
@@ -54,7 +57,7 @@ import {
   assertAllowedStorefrontOrigin,
   verifyStorefrontChatToken,
 } from "../lib/shopify/app-proxy";
-import { findSimilarProducts, getCustomerProfile, listCatalogOverviewProducts } from "../lib/db/queries";
+import { findSimilarProducts, getCustomerProfile, listCatalogOverviewProducts, listProductColorContexts } from "../lib/db/queries";
 import { resolveCustomerProfile, buildProfileKey } from "../lib/cart-intelligence/customer-profile";
 import { generateEmbedding } from "../lib/knowledge-graph/embeddings";
 
@@ -246,6 +249,55 @@ async function retrieveCatalogContextForChat(input: StorefrontChatRequest) {
           products: similarProducts,
         }
       : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Resolves the product(s) a color question refers to: those named in the last assistant
+// reply first, then cart items, then the retrieved catalog candidates.
+async function retrieveColorContextForChat(input: StorefrontChatRequest, catalogProducts: CatalogProduct[]) {
+  const lastAssistantReply = [...input.messages]
+    .reverse()
+    .find((message) => message.role === "assistant")?.content.toLowerCase() ?? "";
+  const discussedIds = listRememberedCatalogProducts(input.shop, input.sessionKey)
+    .filter((product) => lastAssistantReply.includes(product.title.toLowerCase()))
+    .map((product) => product.shopifyProductId);
+  const focusIds = Array.from(new Set([
+    ...discussedIds,
+    ...input.cart.items.map((item) => item.productId),
+    ...catalogProducts.map((product) => product.shopifyProductId),
+  ].filter(Boolean))).slice(0, 4);
+
+  try {
+    const byId = new Map((await listProductColorContexts(input.shop, focusIds))
+      .map((context) => [context.shopifyProductId, context]));
+    const contexts = focusIds
+      .map((id) => byId.get(id) ?? byId.get(`gid://shopify/Product/${id.match(/\d+/)?.[0] ?? id}`))
+      .filter((context): context is NonNullable<typeof context> => Boolean(context));
+    if (contexts.length === 0) {
+      return undefined;
+    }
+
+    // Add-to-cart offers only target the primary product's other in-stock colors.
+    const digitsOf = (value: string) => value.match(/\d+/)?.[0] ?? value;
+    const primary = contexts[0]!;
+    const cartProductDigits = new Set(input.cart.items.map((item) => digitsOf(item.productId)));
+    const preferredVariantTitle = input.cart.items
+      .find((item) => digitsOf(item.productId) === digitsOf(primary.shopifyProductId))?.variantTitle;
+    const colorOffers = primary.siblings
+      .filter((sibling) => !cartProductDigits.has(digitsOf(sibling.shopifyProductId)))
+      .flatMap((sibling) => {
+        const variant = pickSiblingVariant(sibling, preferredVariantTitle);
+        return variant ? [{ title: sibling.title, handle: sibling.handle, variant }] : [];
+      })
+      .slice(0, 3);
+
+    return {
+      lines: contexts.map(formatProductColorContext),
+      titles: contexts.flatMap((context) => [context.title, ...context.siblings.map((sibling) => sibling.title)]),
+      offers: colorOffers,
+    };
   } catch {
     return undefined;
   }
@@ -610,6 +662,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     ? await retrieveCatalogContextForChat(parsed.data)
     : undefined;
   const catalogContext = catalogRetrieval?.lines;
+  const colorRetrieval = shouldUseLLM && isColorQuestion(latestRawMessage)
+    ? await retrieveColorContextForChat(parsed.data, catalogRetrieval?.products ?? [])
+    : undefined;
   const shouldProposeCatalogCards = shouldUseLLM
     && (isGeneralShopIntent(latestRawMessage) || isCompatibleDiscoveryQuestion(latestRawMessage));
   const encoder = new TextEncoder();
@@ -634,6 +689,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               profile: resolvedProfile,
               ...(replyLocaleSignal ? { locale: CHAT_LOCALE_NAMES[replyLocaleSignal] } : {}),
               ...(catalogContext ? { catalogContext } : {}),
+              ...(colorRetrieval ? { colorContext: colorRetrieval.lines } : {}),
             }),
             messages: parsed.data.messages
               .filter((m) => m.role === "user" || m.role === "assistant")
@@ -651,6 +707,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ...catalogProducts.map((product) => product.title),
             ...parsed.data.cart.items.map((item) => item.productTitle ?? ""),
             ...listRememberedCatalogTitles(parsed.data.shop, parsed.data.sessionKey),
+            ...(colorRetrieval?.titles ?? []),
           ].filter(Boolean);
           streamedText = findUngroundedProductMentions(llmText, knownTitles).length > 0
             ? buildUngroundedProductFallback({
@@ -686,6 +743,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             ),
           }))
         : [];
+      const colorCardEvents = (colorRetrieval?.offers ?? []).map((offer) => ({
+        type: "tool-action-proposed" as const,
+        action: buildCompatibleAddToCartAction(
+          parsed.data,
+          offer.title,
+          offer.variant.shopifyVariantId,
+          offer.variant.title,
+          offer.variant.imageUrl ?? undefined,
+          offer.handle,
+        ),
+      }));
+      const offerCardEvents = [...catalogCardEvents, ...colorCardEvents];
 
       // 2. Guidance blocks structurés (cart-aware, rule-based)
       for (const block of visibleGuidanceBlocks) {
@@ -697,10 +766,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       for (const part of budgetParts) { emit(part); }
 
       // 4. Propositions d'action panier
-      for (const event of [...toolActionEvents, ...catalogCardEvents]) { emit(event); }
+      for (const event of [...toolActionEvents, ...offerCardEvents]) { emit(event); }
       for (const statusEvent of [
         ...toolActionStatusEvents,
-        ...catalogCardEvents.map((event) => ({
+        ...offerCardEvents.map((event) => ({
           type: "tool-action-status" as const,
           actionId: event.action.actionId,
           status: "proposed" as const,

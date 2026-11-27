@@ -166,6 +166,11 @@ export function listRememberedCatalogTitles(shop: string, sessionKey: string) {
     .map((candidate) => candidate.title);
 }
 
+export function listRememberedCatalogProducts(shop: string, sessionKey: string) {
+  return (catalogActionCandidateStore.get(catalogActionCandidateStoreKey(shop, sessionKey)) ?? [])
+    .map((candidate) => ({ shopifyProductId: candidate.shopifyProductId, title: candidate.title }));
+}
+
 export interface ProductComparisonContextRecord {
   comparisonContextId: string;
   requestId: string;

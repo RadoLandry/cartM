@@ -235,6 +235,12 @@ export function buildGeneralShopReply(locale: ChatLocale, hasCartItems: boolean)
   return hasCartItems ? copy.cartItems : copy.emptyCart;
 }
 
+const COLOR_QUESTION_RE = /\b(?:colou?rs?|colou?rways?|coloris|couleurs?|colore|colori|colores?|farben?|kleuren?|kleur)\b|色|цвет/i;
+
+export function isColorQuestion(message: string) {
+  return COLOR_QUESTION_RE.test(message);
+}
+
 // Messages that the deterministic rule engine answers better than the LLM:
 // cart mutations, sizing, budget, comparison and explanations of cart recommendations.
 // Discipline names alone (boxing, MMA…) are deliberately absent so shop questions reach the LLM.

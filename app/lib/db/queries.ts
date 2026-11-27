@@ -44,6 +44,8 @@ import {
   AIBehaviorPreviewStatus,
 } from "@prisma/client";
 import db from "../../db.server";
+import type { ProductColorContext } from "../ai/color-context";
+import { getColorFamilyBaseTitle } from "../ai/color-context";
 import {
   AI_BEHAVIOR_DEFAULTS,
   clampAggressiveness,
@@ -623,6 +625,85 @@ export async function listCatalogOverviewProducts(
   }
 
   return Array.from(byGroup.values());
+}
+
+function toProductGidForLookup(rawValue: string) {
+  if (rawValue.startsWith("gid://shopify/Product/")) {
+    return rawValue;
+  }
+  const numeric = rawValue.match(/\d+/)?.[0];
+  return numeric ? `gid://shopify/Product/${numeric}` : rawValue;
+}
+
+// Returns each product's variants plus its same-family colorway siblings
+// (products titled "<base title> - <color>") so color questions are answered from real data.
+export async function listProductColorContexts(
+  shop: string,
+  productIds: string[],
+): Promise<ProductColorContext[]> {
+  const gids = Array.from(new Set(productIds.map(toProductGidForLookup)));
+  if (gids.length === 0) {
+    return [];
+  }
+
+  const products = await db.product.findMany({
+    where: { shop, shopifyProductId: { in: gids }, status: "ACTIVE" },
+    select: {
+      shopifyProductId: true,
+      title: true,
+      handle: true,
+      variants: { select: { title: true, inventoryQuantity: true }, orderBy: { title: "asc" } },
+    },
+  });
+
+  return Promise.all(products.map(async (product) => {
+    const base = getColorFamilyBaseTitle(product.title);
+    const siblings = await db.product.findMany({
+      where: {
+        shop,
+        status: "ACTIVE",
+        shopifyProductId: { not: product.shopifyProductId },
+        OR: [
+          { title: { startsWith: `${base} - `, mode: "insensitive" } },
+          { title: { startsWith: `${base} – `, mode: "insensitive" } },
+        ],
+      },
+      take: 12,
+      select: {
+        shopifyProductId: true,
+        title: true,
+        handle: true,
+        variants: { select: { shopifyVariantId: true, title: true, imageUrl: true, inventoryQuantity: true } },
+      },
+    });
+
+    return {
+      shopifyProductId: product.shopifyProductId,
+      title: product.title,
+      handle: product.handle,
+      variants: product.variants.map((variant) => ({
+        title: variant.title,
+        inStock: (variant.inventoryQuantity ?? 0) > 0,
+      })),
+      siblings: siblings.map((sibling) => {
+        const inStockVariants = sibling.variants
+          .filter((variant) => (variant.inventoryQuantity ?? 0) > 0)
+          .map((variant) => ({
+            shopifyVariantId: variant.shopifyVariantId,
+            title: variant.title,
+            imageUrl: variant.imageUrl,
+            inventoryQuantity: variant.inventoryQuantity ?? 0,
+          }));
+        return {
+          shopifyProductId: sibling.shopifyProductId,
+          title: sibling.title,
+          handle: sibling.handle,
+          inStock: inStockVariants.length > 0,
+          inStockVariants,
+        };
+      }),
+    };
+  }));
 }
 
 // Returns the top-k products nearest to the query vector using cosine distance (<=>).
