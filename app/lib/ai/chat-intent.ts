@@ -235,6 +235,24 @@ export function buildGeneralShopReply(locale: ChatLocale, hasCartItems: boolean)
   return hasCartItems ? copy.cartItems : copy.emptyCart;
 }
 
+// "Analyse my cart", "what's missing?", "complete my kit": a whole-cart review request.
+const CART_ANALYSIS_RE = new RegExp([
+  "\\b(?:analys\\w*|audit\\w*|review|check|evaluat\\w*|[eé]valu\\w*|v[eé]rifi\\w*)\\b[^?.!]*\\b(?:panier|cart|basket|kit|gear|[eé]quipement)\\b",
+  "\\b(?:what|anything)(?:'s|\\s+is)?\\s+(?:still\\s+)?missing\\b",
+  "\\bmissing\\s+(?:from|in)\\s+(?:my|the)\\s+(?:cart|kit|gear|setup)\\b",
+  "\\bqu\\W*est\\W*ce\\s+qui\\s+(?:me\\s+)?manque\\b",
+  "\\b(?:ce\\s+qui|que)\\s+(?:me\\s+)?manque\\b",
+  "\\bil\\s+(?:me\\s+)?manque\\b",
+  "\\bmanque-?t-?il\\b",
+  "\\b(?:complete|finish|complete[rz]?|compl[eè]te[rz]?)\\s+(?:my|the|mon|ma|mes|le|la)\\s+(?:cart|kit|gear|setup|panier|[eé]quipement)\\b",
+].join("|"), "i");
+
+export function isCartAnalysisIntent(message: string) {
+  const raw = message.trim();
+  if (!raw || /^analyse\s+proactive/i.test(raw)) return false;
+  return CART_ANALYSIS_RE.test(stripDiacritics(raw)) || CART_ANALYSIS_RE.test(raw);
+}
+
 const COLOR_QUESTION_RE = /\b(?:colou?rs?|colou?rways?|coloris|couleurs?|colore|colori|colores?|farben?|kleuren?|kleur)\b|色|цвет/i;
 
 export function isColorQuestion(message: string) {

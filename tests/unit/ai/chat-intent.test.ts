@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildGeneralShopReply,
   detectMessageLocale,
+  isCartAnalysisIntent,
   isGeneralShopIntent,
   isRuleEngineIntent,
   isShopOverviewIntent,
@@ -79,6 +80,27 @@ describe("isRuleEngineIntent", () => {
   it("keeps cart, size and budget requests on the rule engine", () => {
     expect(isRuleEngineIntent("add the gloves in size m")).toBe(true);
     expect(isRuleEngineIntent("compare these two")).toBe(true);
+  });
+});
+
+describe("isCartAnalysisIntent", () => {
+  it.each([
+    "Analyse mon panier et dis-moi ce qui manque?",
+    "Qu'est-ce qui me manque ?",
+    "What's missing from my cart?",
+    "Review my cart",
+    "Complète mon kit",
+  ])("treats %s as a whole-cart review", (message) => {
+    expect(isCartAnalysisIntent(message)).toBe(true);
+  });
+
+  it.each([
+    "analyse proactive du panier",
+    "Ajoute des gants de boxe",
+    "Quelles couleurs existent ?",
+    "Bonjour",
+  ])("ignores %s", (message) => {
+    expect(isCartAnalysisIntent(message)).toBe(false);
   });
 });
 

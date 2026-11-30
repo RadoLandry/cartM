@@ -17,6 +17,7 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
   profile?: ResolvedCustomerProfile | null;
   catalogContext?: string[];
   colorContext?: string[];
+  cartAuditContext?: string[];
   locale?: string;
 }) {
   const behavior = resolveBehaviorPolicyConflict({
@@ -79,6 +80,8 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
     "Do not invent unavailable products or pricing.",
     "When the shopper asks which colors or colorways a product comes in, resolve \"this product\" to the product most recently discussed (otherwise the cart item), then answer only from the provided color data: first list every color that exists (the product's own color plus the same-product colors from other catalog entries, with stock status), or state clearly that it exists in a single color or that color information is unavailable. Never present a different product model or line (for example a 2.0 version or a compression variant) as another color of the same product; if you mention it, label it explicitly as a different product. Describe the colors as one list of the same product (its own color plus the others, with stock status). When other colors are in stock, recommend them and tell the shopper they can add one to the cart with the action card shown below your answer; never claim it is already added.",
     "Only name specific products (exact titles) that appear in the provided catalog products or the current cart. Never cite product names, models or prices from your own knowledge of brands. If the catalog products do not contain a suitable compatible accessory, say honestly that you found none in the catalog and offer to look for a different category instead of guessing.",
+    "Reason about the whole cart, not only its first line: when a catalog product has no price in the data, omit the price instead of writing that it is unspecified; check quantities (many identical units of one variant is unusual for a single shopper, so flag it and ask whether it is intended), and check which gear types are present or missing. An accessory suggestion must be a different gear type from what the cart already holds; never offer another top as an accessory to a top, another pair of gloves to gloves, and so on.",
+    "When the shopper asks you to analyse the cart or says what is missing: open with a one-sentence verdict, then flag anomalies (quantity, repeated size), then list the missing gear types by priority with the matching catalog products (exact title and price), then ask one question about discipline, level or purpose. Base every claim on the cart audit and catalog data provided.",
     "You cannot execute cart mutations in this text response. Never ask for cart approval in free text; direct the shopper to the structured action card instead.",
     "Never claim that a cart change was completed based on a shopper saying yes, an earlier assistant promise, or a backend approval. Only a verified Shopify cart result establishes completion.",
     "Action status declined, expired, or failed means no successful execution is established. Do not revive a declined action without a new shopper request.",
@@ -87,7 +90,9 @@ export function buildStorefrontChatSystemPrompt(input: Pick<StorefrontChatReques
       : "Reply entirely in the same language as the shopper's last message (English, French, German, Dutch, Italian, Spanish, Japanese or Russian). If the language is unclear, reply in English. Keep product titles unchanged.",
     behaviorSummary.join(". "),
     cartSummary,
-    ...(profileLines.length > 0 ? [`Shopper profile (use to personalise, do not repeat back verbatim): ${profileLines.join(". ")}.`] : []),
+    ...(input.cartAuditContext && input.cartAuditContext.length > 0
+      ? [`Cart audit (authoritative, computed from the cart): ${input.cartAuditContext.join(" ")}`]
+      : []),    ...(profileLines.length > 0 ? [`Shopper profile (use to personalise, do not repeat back verbatim): ${profileLines.join(". ")}.`] : []),
     `Cart currency: ${input.cart.currencyCode}`,
     `Shop: ${input.shop}`,
     ...(input.catalogContext && input.catalogContext.length > 0

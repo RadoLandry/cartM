@@ -12,6 +12,7 @@ import {
   resolveStorefrontChatBehavior,
   resolveCompatibleAddActionProposals,
   isCompatibleDiscoveryQuestion,
+  buildCartAnalysisContext,
   listCartComplementProducts,
   listRememberedCatalogTitles,
   listRememberedCatalogProducts,
@@ -32,9 +33,11 @@ import {
   detectLocaleSignal,
   detectMessageLocale,
   isColorQuestion,
+  isCartAnalysisIntent,
   isGeneralShopIntent,
   isRuleEngineIntent,
   isShopOverviewIntent,
+  toCopyLang,
 } from "../lib/ai/chat-intent";
 import { formatProductColorContext, pickSiblingVariant } from "../lib/ai/color-context";
 import { providesShopperMeasurements } from "../lib/ai/size-consistency";
@@ -194,7 +197,7 @@ function isLikelyAlreadyInCart(
   });
 }
 
-async function retrieveCatalogContextForChat(input: StorefrontChatRequest) {
+async function retrieveCatalogContextForChat(input: StorefrontChatRequest, presetCandidates?: CatalogProduct[]) {
   const latestMessage = input.messages[input.messages.length - 1]?.content ?? "";
   if (!latestMessage.trim() || !isAIAvailable()) {
     return undefined;
@@ -207,7 +210,9 @@ async function retrieveCatalogContextForChat(input: StorefrontChatRequest) {
 
   try {
     let candidates: CatalogProduct[];
-    if (isShopOverviewIntent(latestMessage)) {
+    if (presetCandidates) {
+      candidates = presetCandidates;
+    } else if (isShopOverviewIntent(latestMessage)) {
       candidates = await listCatalogOverviewProducts(input.shop);
     } else {
       const searchText = isGeneralShopIntent(latestMessage)
@@ -645,13 +650,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   // inferred straight from the shopper's own wording, as opposed to compatible-add
   // suggestions surfaced from catalog search.
   const hasDirectCartMutationProposal = !hasCompatibleActionProposals && cartActionProposals.length > 0;
+  const cartAnalysisContext = isCartAnalysisIntent(latestRawMessage)
+    && parsed.data.cart.items.length > 0
+    && !isBudgetRequest && !isConfirmationReply && !hasCompatibleActionProposals
+    && !hasDirectCartMutationProposal && !cartClarification
+    && !providesShopperMeasurements(latestMessage) && !isRuleEngineIntent(latestMessage)
+    ? await buildCartAnalysisContext(parsed.data, toCopyLang(detectMessageLocale(latestRawMessage)))
+    : undefined;
   const replyText = isBudgetRequest ? budgetReplyText : isConfirmationReply ? confirmationReply : hasCompatibleActionProposals
     ? buildCompatibleActionIntro(latestMessage, compatibleActionProposals.length)
     : hasDirectCartMutationProposal
       ? buildCartMutationIntroText(cartActionProposals[0], conversationLanguageText)
       : cartClarification
         ? buildCartClarificationText(cartClarification, latestMessage)
-        : guidanceReply.text;
+        : cartAnalysisContext
+          ? cartAnalysisContext.fallbackText
+          : guidanceReply.text;
   const guidanceBlocks = (isBudgetRequest || isConfirmationReply || hasCompatibleActionProposals || hasDirectCartMutationProposal || cartClarification) ? [] : guidanceReply.guidanceBlocks;
   const shouldBypassLLM = providesShopperMeasurements(latestMessage) || isRuleEngineIntent(latestMessage);
   const shouldUseLLM = aiEnabled && !isBudgetRequest && !isConfirmationReply && !hasCompatibleActionProposals && !hasDirectCartMutationProposal && !cartClarification && !shouldBypassLLM;
@@ -659,14 +673,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const visibleGuidanceBlocks = shouldUseLLM && !/^analyse\s+proactive/i.test(latestRawMessage.trim()) ? [] : guidanceBlocks;
   const replyLocaleSignal = detectLocaleSignal(latestRawMessage);
   const catalogRetrieval = shouldUseLLM
-    ? await retrieveCatalogContextForChat(parsed.data)
+    ? await retrieveCatalogContextForChat(parsed.data, cartAnalysisContext?.products)
     : undefined;
   const catalogContext = catalogRetrieval?.lines;
   const colorRetrieval = shouldUseLLM && isColorQuestion(latestRawMessage)
     ? await retrieveColorContextForChat(parsed.data, catalogRetrieval?.products ?? [])
     : undefined;
   const shouldProposeCatalogCards = shouldUseLLM
-    && (isGeneralShopIntent(latestRawMessage) || isCompatibleDiscoveryQuestion(latestRawMessage));
+    && (Boolean(cartAnalysisContext) || isGeneralShopIntent(latestRawMessage) || isCompatibleDiscoveryQuestion(latestRawMessage));
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -689,6 +703,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               profile: resolvedProfile,
               ...(replyLocaleSignal ? { locale: CHAT_LOCALE_NAMES[replyLocaleSignal] } : {}),
               ...(catalogContext ? { catalogContext } : {}),
+              ...(cartAnalysisContext ? { cartAuditContext: cartAnalysisContext.promptLines } : {}),
               ...(colorRetrieval ? { colorContext: colorRetrieval.lines } : {}),
             }),
             messages: parsed.data.messages

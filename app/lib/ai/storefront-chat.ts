@@ -41,6 +41,14 @@ import {
 import db from "../../db.server";
 import { AI_BEHAVIOR_DEFAULTS, resolveBehaviorPolicyConflict, type AIBehaviorDraftPayload } from "./behavior-config";
 import { detectKitCompleteness } from "../cart-intelligence/kit-detection";
+import {
+  GEAR_ROLE_SEARCH_TERMS,
+  auditCart,
+  buildCartAuditFallbackText,
+  detectGearRole,
+  formatCartAuditForPrompt,
+  type GearRole,
+} from "../cart-intelligence/cart-audit";
 import { detectSizeConflicts } from "../cart-intelligence/size-conflicts";
 import {
   buildKitRecommendations,
@@ -1476,19 +1484,10 @@ function hasPositiveInventory(variant: { inventoryQuantity: number | null }) {
   return (variant.inventoryQuantity ?? 0) > 0;
 }
 
-type CatalogCompatibilityRole = "gloves" | "shin_guards" | "gi" | "top" | "bottom" | "protective" | "unknown";
+type CatalogCompatibilityRole = GearRole;
 
 function detectCatalogCompatibilityRole(text: string): CatalogCompatibilityRole {
-  const haystack = normalizeForCompatSearch(text);
-
-  if (/\b(wraps?|bandages?|bandes?|mouthguards?|protege-dents|protection|protective)\b/.test(haystack)) return "protective";
-  if (/\b(glove|gloves|gants?|boxing-gloves|gant-de-boxe|gants-de-boxe)\b/.test(haystack)) return "gloves";
-  if (/\b(shin|tibia|prot[eè]ge-tibias?|shin-guards?)\b/.test(haystack)) return "shin_guards";
-  if (/\b(gi|kimono|bjj|jiu-jitsu)\b/.test(haystack)) return "gi";
-  if (/\b(pants?|pantalons?|trousers?|joggers?|legging|leggings|spats|shorts?|fight-shorts?|fightshort)\b/.test(haystack)) return "bottom";
-  if (/\b(t-?shirt|tee|top|tops|shirt|dry-tech|rashguard|vetement|v[eê]tement)\b/.test(haystack)) return "top";
-
-  return "unknown";
+  return detectGearRole(text);
 }
 
 function detectProductCompatibilityRole(product: { title: string; tags: string[]; categoryTags: string[]; disciplineTags: string[] }) {
@@ -2317,6 +2316,149 @@ export async function listCartComplementProducts(
         price: variant?.price === null || variant?.price === undefined ? null : Number(variant.price),
       };
     });
+}
+
+export interface CartAnalysisContext {
+  promptLines: string[];
+  products: SimilarProduct[];
+  fallbackText: string;
+}
+
+// Deterministic audit of the whole cart (unusual quantities, missing gear types) plus real,
+// in-stock catalog products for each missing type. Same-type products are never suggested.
+export async function buildCartAnalysisContext(
+  input: StorefrontChatRequest,
+  lang: "fr" | "en",
+  limit = 6,
+): Promise<CartAnalysisContext> {
+  const resolved = await resolveCartLines(input).catch(() => [] as ResolvedCartLine[]);
+  const matched = resolved.filter((line): line is ResolvedCartLine & { productRow: NonNullable<ResolvedCartLine["productRow"]> } => Boolean(line.productRow));
+
+  const audit = auditCart(input.cart.items.map((item) => {
+    const row = resolved.find((line) => line.inputLine === item)?.productRow;
+    const haystack = [item.productTitle ?? "", ...(row ? [row.title, ...row.tags, ...row.categoryTags, ...row.disciplineTags] : [])].join(" ");
+    return {
+      title: item.productTitle || row?.title || (lang === "fr" ? "Article sans nom" : "Unnamed item"),
+      variantTitle: item.variantTitle ?? null,
+      quantity: item.quantity,
+      role: detectGearRole(haystack),
+    };
+  }));
+
+  const products = await findProductsForMissingRoles(input, matched, audit.missingRoles, limit).catch(() => []);
+  const priceLocale = lang === "fr" ? "fr-FR" : "en-US";
+  const productLines = products.map((product) => {
+    const price = product.price && product.price > 0
+      ? ` (${new Intl.NumberFormat(priceLocale, { style: "currency", currency: input.cart.currencyCode }).format(product.price)})`
+      : "";
+    return `${product.title}${price}`;
+  });
+
+  return {
+    promptLines: [
+      ...formatCartAuditForPrompt(audit, lang),
+      ...(products.length === 0 && audit.missingRoles.length > 0
+        ? [lang === "fr"
+          ? "Aucun produit en stock correspondant n'a été trouvé dans le catalogue : dites-le honnêtement."
+          : "No matching in-stock catalog product was found: say so honestly."]
+        : []),
+    ],
+    products,
+    fallbackText: buildCartAuditFallbackText(audit, productLines.slice(0, 4), lang),
+  };
+}
+
+async function findProductsForMissingRoles(
+  input: StorefrontChatRequest,
+  matchedLines: Array<ResolvedCartLine & { productRow: NonNullable<ResolvedCartLine["productRow"]> }>,
+  missingRoles: GearRole[],
+  limit: number,
+): Promise<SimilarProduct[]> {
+  if (missingRoles.length === 0) return [];
+
+  const cartInternalIds = matchedLines.map((line) => line.productRow.id);
+  const cartShopifyIds = input.cart.items.map((item) => toProductGid(item.productId));
+  const cartDisciplines = new Set(matchedLines.flatMap((line) => line.productRow.disciplineTags));
+
+  const relationshipSets = await Promise.all(
+    matchedLines.map((line) => getActiveRelationshipsForProduct(input.shop, line.productRow.id).catch(() => [])),
+  );
+  const strengthById = new Map<string, number>();
+  relationshipSets.forEach((rows, index) => {
+    const sourceId = matchedLines[index]!.productRow.id;
+    for (const row of rows) {
+      if (row.relationshipType !== "COMPLEMENTS") continue;
+      const otherId = row.sourceProductId === sourceId ? row.targetProductId : row.sourceProductId;
+      strengthById.set(otherId, Math.max(strengthById.get(otherId) ?? 0, row.strength ?? 0));
+    }
+  });
+
+  const terms = Array.from(new Set(missingRoles.flatMap((role) => (role === "unknown" ? [] : GEAR_ROLE_SEARCH_TERMS[role]))));
+  if (terms.length === 0) return [];
+
+  const rows = await db.product.findMany({
+    where: {
+      shop: input.shop,
+      status: "ACTIVE",
+      variants: { some: { inventoryQuantity: { gt: 0 } } },
+      NOT: [
+        { id: { in: cartInternalIds } },
+        { shopifyProductId: { in: cartShopifyIds } },
+      ],
+      OR: buildInferredCatalogProductFilters(terms),
+    },
+    take: 120,
+    select: {
+      id: true,
+      shopifyProductId: true,
+      title: true,
+      description: true,
+      handle: true,
+      tags: true,
+      disciplineTags: true,
+      categoryTags: true,
+      productType: true,
+      variants: {
+        where: { inventoryQuantity: { gt: 0 } },
+        orderBy: { inventoryQuantity: "desc" },
+        take: 1,
+        select: { shopifyVariantId: true, title: true, imageUrl: true, price: true },
+      },
+    },
+  });
+
+  const rank = (row: (typeof rows)[number]) => (
+    (strengthById.get(row.id) ?? 0) * 10
+    + row.disciplineTags.filter((tag) => cartDisciplines.has(tag)).length
+  );
+
+  const perRole = Math.max(1, Math.ceil(limit / missingRoles.length));
+  const picked: typeof rows = [];
+  for (const role of missingRoles) {
+    picked.push(
+      ...rows
+        .filter((row) => detectProductCompatibilityRole(row) === role)
+        .sort((a, b) => rank(b) - rank(a))
+        .slice(0, perRole),
+    );
+  }
+
+  return picked.slice(0, limit).map((row) => {
+    const variant = row.variants[0];
+    return {
+      shopifyProductId: row.shopifyProductId,
+      title: row.title,
+      description: row.description,
+      handle: row.handle,
+      disciplineTags: row.disciplineTags,
+      categoryTags: row.categoryTags,
+      productType: row.productType,
+      shopifyVariantId: variant?.shopifyVariantId ?? null,
+      variantTitle: variant?.title ?? null,
+      variantImageUrl: variant?.imageUrl ?? null,
+      price: variant?.price === null || variant?.price === undefined ? null : Number(variant.price),
+    };
+  });
 }
 
 export async function resolveCompatibleAddActionProposal(
