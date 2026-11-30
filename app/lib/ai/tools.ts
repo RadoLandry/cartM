@@ -32,9 +32,24 @@ export function createBudgetOptimizationContextId(requestId: string) {
   return `bgt_${requestId}`;
 }
 
+const MONEY_AMOUNT_PATTERN = /(?:[€$£]\s*\d+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?\s*(?:[€$£]|\b(?:eur|euros?|usd|gbp)\b))/g;
+const MONEY_AMOUNT_TEST_PATTERN = new RegExp(MONEY_AMOUNT_PATTERN.source, "i");
+const BUDGET_CAP_PATTERN = /(?:\b(?:moins\s+de|sous|under|below|less\s+than|at\s+most|up\s+to|maximum|max|pas\s+plus\s+de|ne\s+depasse\w*|jusqu\s*a)\b|<=?)/;
+const CART_REDUCTION_PATTERN = /\b(?:reduire|reduis|reduit|baisser|baisse|diminuer|diminue|ramener|ramene|reduce|lower|cut|bring\s+down)\b/;
+
 function isBudgetOptimizationIntent(content: string) {
   const normalized = normalizeText(content);
-  return /\b(budget|optimi[sz])/.test(normalized);
+  if (/\b(budget|optimi[sz])/.test(normalized)) {
+    return true;
+  }
+
+  // A money amount is a price ceiling for the cart, never a quantity.
+  if (!MONEY_AMOUNT_TEST_PATTERN.test(normalized)) {
+    return false;
+  }
+
+  return BUDGET_CAP_PATTERN.test(normalized)
+    || (CART_REDUCTION_PATTERN.test(normalized) && /\b(panier|cart|total)\b/.test(normalized));
 }
 
 function parseLocalizedBudgetAmount(rawValue: string) {
@@ -109,7 +124,7 @@ function normalizeText(content: string) {
 }
 
 function parseFirstInteger(content: string) {
-  const match = content.match(/\b(\d{1,3})\b/);
+  const match = content.replace(MONEY_AMOUNT_PATTERN, " ").match(/\b(\d{1,3})\b/);
   if (!match) {
     return null;
   }
@@ -375,6 +390,10 @@ type CartToolInference = {
 
 function inferToolFromMessage(input: StorefrontChatRequest): CartToolInference | null {
   const latest = input.messages[input.messages.length - 1]?.content ?? "";
+  if (isBudgetOptimizationIntent(latest)) {
+    return null;
+  }
+
   const normalized = normalizeText(latest);
   const targetLine = resolveTargetLine(input, normalized);
   // A named-product mutation (size/variant change) must resolve to a real cart
@@ -462,6 +481,11 @@ function inferToolFromMessage(input: StorefrontChatRequest): CartToolInference |
     const explicitQuantity = primaryDirective?.quantity ?? parseFirstInteger(normalized);
     const increaseIntent = /\b(increase|more|plus|up|augmente)\b/.test(normalized);
     const decreaseIntent = /\b(decrease|less|minus|reduce|down|moins|diminue|baisse|redui)\b/.test(normalized);
+
+    // A reduction request must never raise the quantity (e.g. a stray number read as the target).
+    if (!primaryDirective && decreaseIntent && !increaseIntent && explicitQuantity && explicitQuantity > quantityTargetLine.quantity) {
+      return null;
+    }
 
     const quantity = explicitQuantity
       ? explicitQuantity

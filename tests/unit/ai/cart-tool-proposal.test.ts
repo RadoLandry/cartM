@@ -34,6 +34,14 @@ describe("cart tool proposal inference", () => {
     }
   });
 
+  it("never turns a price ceiling into a quantity change", async () => {
+    const request = makeStorefrontChatRequest({
+      messages: [{ role: "user", content: "Peux-tu réduire mon panier à moins de 80 € ?" }],
+    });
+
+    expect(await buildCartToolActionProposal(request)).toBeNull();
+  });
+
   it("proposes remove action targeting a matched cart line", async () => {
     const request = makeStorefrontChatRequest({
       cart: {
