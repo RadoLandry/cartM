@@ -536,6 +536,9 @@
         box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
         display: flex;
         flex-direction: column;
+      }
+
+      .cm-panel--opening {
         animation: cm-fade-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
       }
 
@@ -631,7 +634,6 @@
         display: flex;
         flex-direction: column;
         gap: 16px;
-        scroll-behavior: smooth;
       }
 
       .cm-message {
@@ -2082,6 +2084,10 @@
     return Boolean(message && message.role === "assistant" && message._cartmindTypingActive);
   }
 
+  function shouldHoldMessageExtras(message) {
+    return Boolean(message && message.role === "assistant" && (message._cartmindAwaitingStream || message._cartmindTypingActive));
+  }
+
   function renderMessageContent(message, state) {
     const fallback = message.role === "assistant" && state.sending ? "Thinking..." : "";
     const content = renderInlineText(message.content || fallback);
@@ -2199,14 +2205,18 @@
       <article class="cm-message cm-message--${escapeHtml(message.role)}" data-message-id="${escapeHtml(message.id || "")}">
         <span class="cm-message__label">${message.role === "assistant" ? "CartMind" : "You"}</span>
         <div class="cm-message__content">${renderMessageContent(message, state)}</div>
-        ${Array.isArray(message.guidanceBlocks) && message.guidanceBlocks.length > 0
+        ${!shouldHoldMessageExtras(message) && Array.isArray(message.guidanceBlocks) && message.guidanceBlocks.length > 0
           ? `<div class="cm-guidance-list">${message.guidanceBlocks.map((block) => renderGuidanceBlock(block, state.config, state)).join("")}</div>`
           : ""}
-        ${Array.isArray(message.actionProposals) && message.actionProposals.length > 0
+        ${!shouldHoldMessageExtras(message) && Array.isArray(message.actionProposals) && message.actionProposals.length > 0
           ? renderActionProposals(message.actionProposals, state)
           : ""}
       </article>
     `).join("");
+
+    // render() rebuilds the DOM: only animate the panel when it actually opens, not on every re-render
+    const panelOpening = state.panelOpen && !instance.panelWasOpen;
+    instance.panelWasOpen = state.panelOpen;
 
     instance.mountNode.innerHTML = `
       <div class="cm-root">
@@ -2216,7 +2226,7 @@
             <span class="cm-launcher__title">${escapeHtml(labels.launcherLabel || "Chat")}</span>
           </button>
         `}
-        <section class="cm-panel" ${state.panelOpen ? "" : "hidden"}>
+        <section class="cm-panel${panelOpening ? " cm-panel--opening" : ""}" ${state.panelOpen ? "" : "hidden"}>
           <header class="cm-panel__header">
             <div>
               <h1 class="cm-panel__title">${escapeHtml(labels.panelTitle || state.config.panelTitle || "Assistant")}</h1>
@@ -2668,6 +2678,16 @@
   }
 
   async function streamAssistantReply(instance, assistantMessage, userText) {
+    assistantMessage._cartmindAwaitingStream = true;
+    try {
+      await streamAssistantReplyInner(instance, assistantMessage, userText);
+    } finally {
+      assistantMessage._cartmindAwaitingStream = false;
+      render(instance);
+    }
+  }
+
+  async function streamAssistantReplyInner(instance, assistantMessage, userText) {
     const bootstrap = await ensureBootstrap(instance);
     const response = await window.fetch(bootstrap.chatUrl, {
       method: "POST",
