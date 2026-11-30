@@ -646,6 +646,10 @@
         word-break: break-word;
       }
 
+      .cm-message--wide {
+        width: 85%;
+      }
+
       .cm-message--assistant {
         align-self: flex-start;
         background: #f1f3f7;
@@ -885,6 +889,208 @@
 
       .cm-action-preview {
         color: #5b6c88;
+      }
+
+      .cm-product-slider-shell {
+        margin-top: 10px;
+        min-width: 0;
+        container-type: inline-size;
+      }
+
+      .cm-product-slider {
+        display: flex;
+        gap: 10px;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-x pan-y;
+        cursor: grab;
+      }
+
+      .cm-product-slider::-webkit-scrollbar {
+        display: none;
+      }
+
+      .cm-product-slider--dragging {
+        cursor: grabbing;
+        scroll-snap-type: none;
+        user-select: none;
+      }
+
+      .cm-product-slider--dragging .cm-product-tile {
+        pointer-events: none;
+      }
+
+      .cm-product-tile {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        flex: 0 0 calc(50% - 5px);
+        min-width: 0;
+        scroll-snap-align: start;
+      }
+
+      .cm-product-slider--single .cm-product-tile {
+        flex-basis: calc(50% - 5px);
+      }
+
+      .cm-product-slider__viewport {
+        position: relative;
+      }
+
+      .cm-product-slider__arrow {
+        position: absolute;
+        z-index: 2;
+        /* vertical middle of the square product image: half of a tile's width */
+        top: 60px;
+        top: calc(25cqw - 2.5px - 16px);
+        width: 32px;
+        height: 32px;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 2px 8px rgba(20, 33, 61, 0.25);
+        transition: opacity 0.2s, background 0.2s;
+      }
+
+      .cm-product-slider__arrow--prev {
+        left: 4px;
+      }
+
+      .cm-product-slider__arrow--next {
+        right: 4px;
+      }
+
+      .cm-product-slider__arrow:disabled {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .cm-product-slider__dots {
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 10px;
+      }
+
+      .cm-product-slider__dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 99px;
+        background: #cdd3de;
+        transition: width 0.2s, background 0.2s;
+      }
+
+      .cm-product-slider__dot--active {
+        width: 16px;
+        background: #14213d;
+      }
+
+      .cm-product-tile__media {
+        position: relative;
+        aspect-ratio: 1 / 1;
+        background: #eceff4;
+        overflow: hidden;
+      }
+
+      .cm-product-tile__img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .cm-product-tile__add {
+        position: absolute;
+        right: 6px;
+        bottom: 6px;
+        width: 34px;
+        height: 34px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        border-radius: 0;
+        background: rgba(60, 64, 72, 0.82);
+        color: #ffffff;
+        font-size: 24px;
+        font-weight: 300;
+        line-height: 1;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+
+      .cm-product-tile__add:hover:not(:disabled) {
+        background: #14213d;
+      }
+
+      .cm-product-tile__add:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .cm-product-tile__dismiss {
+      display:none;
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 24px;
+        height: 24px;
+        border: none;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.85);
+        color: #14213d;
+        font-size: 14px;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .cm-product-tile__discount {
+        margin: 8px 0 0;
+        font-size: 12px;
+        font-weight: 700;
+        color: #d9534f;
+      }
+
+      .cm-product-tile__brand {
+        margin: 2px 0 0;
+        font-size: 14px;
+        font-weight: 800;
+        line-height: 1.25;
+        color: #111827;
+        overflow-wrap: anywhere;
+      }
+
+      .cm-product-tile__subtitle {
+        margin: 2px 0 0;
+        font-size: 12px;
+        line-height: 1.3;
+        color: #8a919c;
+        overflow-wrap: anywhere;
+      }
+
+      .cm-product-tile__prices {
+        margin: 6px 0 0;
+        font-size: 13px;
+        font-weight: 700;
+        color: #111827;
+      }
+
+      .cm-product-tile__prices--sale {
+        color: #d9534f;
+      }
+
+      .cm-product-tile__was {
+        margin-right: 6px;
+        color: #111827;
+        text-decoration: line-through;
+      }
+
+      .cm-product-tile__status {
+        margin: 6px 0 0;
+        font-size: 11px;
+        font-weight: 600;
+        color: #14213d;
       }
 
       .cm-kit-preview {
@@ -1280,6 +1486,183 @@
     return `<p class="cm-action-status">Status: ${escapeHtml(status.status)}${summary}</p>`;
   }
 
+  function isRichAddAction(action) {
+    return Boolean(action && action.payload && action.payload.actionType === "add" && action.preview && action.preview.productTitle);
+  }
+
+  // Splits "Gants de Boxe Venum Contender Shockwave - Noir" into the brand line "Venum Contender"
+  // and the subtitle "Gants de Boxe Shockwave - Noir", the way the storefront shows product tiles.
+  function splitProductTitle(preview) {
+    const title = String(preview.productTitle || "").trim();
+    const vendor = String(preview.vendor || "").trim();
+    const variantTitle = String(preview.variantTitle || "").trim();
+    const index = vendor ? title.toLowerCase().indexOf(vendor.toLowerCase()) : -1;
+
+    let brand = title;
+    let subtitle = "";
+    if (index >= 0) {
+      const before = title.slice(0, index).trim();
+      const afterVendor = title.slice(index + vendor.length).trim();
+      const model = afterVendor.match(/^([^\s-]\S*)(.*)$/);
+      brand = model ? `${title.slice(index, index + vendor.length)} ${model[1]}` : title.slice(index, index + vendor.length);
+      subtitle = `${before} ${model ? model[2] : afterVendor}`.replace(/\s+/g, " ").replace(/^[\s-]+/, "").trim();
+    }
+
+    if (variantTitle && subtitle.toLowerCase().indexOf(variantTitle.toLowerCase()) < 0) {
+      subtitle = subtitle ? `${subtitle} \u00b7 ${variantTitle}` : variantTitle;
+    }
+
+    return { brand, subtitle };
+  }
+
+  function renderTileStatus(action, state) {
+    const status = state.actionStatusById && state.actionStatusById[action.actionId];
+    if (!status || status.status === "proposed") {
+      return "";
+    }
+
+    const labels = { executed: "Ajout\u00e9 au panier", declined: "Ignor\u00e9", expired: "Proposition expir\u00e9e" };
+    const label = labels[status.status] || `Status: ${status.status}${status.summary ? ` - ${status.summary}` : ""}`;
+    return `<p class="cm-product-tile__status cm-action-status">${escapeHtml(label)}</p>`;
+  }
+
+  function renderProductTile(action, state) {
+    const preview = action.preview;
+    const { brand, subtitle } = splitProductTitle(preview);
+    const isPending = state.pendingActionId === action.actionId;
+    const status = state.actionStatusById && state.actionStatusById[action.actionId];
+    const isResolved = status && ["executed", "failed", "declined", "expired"].indexOf(status.status) >= 0;
+    const actionId = escapeHtml(action.actionId);
+    const media = preview.imageUrl
+      ? `<img class="cm-product-tile__img" src="${escapeHtml(preview.imageUrl)}" alt="${escapeHtml(preview.productTitle)}" loading="lazy">`
+      : "";
+    const controls = isResolved ? "" : `
+      <button class="cm-product-tile__dismiss" type="button" data-action="decline-cart-action" data-action-id="${actionId}" aria-label="Ignorer ${escapeHtml(preview.productTitle)}" ${isPending ? "disabled" : ""}>&times;</button>
+      <button class="cm-product-tile__add" type="button" data-action="approve-cart-action" data-action-id="${actionId}" aria-label="Ajouter ${escapeHtml(preview.productTitle)} au panier" ${isPending ? "disabled" : ""}>${isPending ? "\u2026" : "+"}</button>
+    `;
+    const prices = preview.price
+      ? `<p class="cm-product-tile__prices${preview.compareAtPrice ? " cm-product-tile__prices--sale" : ""}">${preview.compareAtPrice ? `<span class="cm-product-tile__was">${escapeHtml(preview.compareAtPrice)}</span>` : ""}${escapeHtml(preview.price)}</p>`
+      : "";
+
+    return `
+      <div class="cm-product-tile" ${preview.reason ? `title="${escapeHtml(preview.reason)}"` : ""}>
+        <div class="cm-product-tile__media">${media}${controls}</div>
+        ${preview.discountLabel ? `<p class="cm-product-tile__discount">${escapeHtml(preview.discountLabel)}</p>` : ""}
+        <p class="cm-product-tile__brand">${escapeHtml(brand)}</p>
+        ${subtitle ? `<p class="cm-product-tile__subtitle">${escapeHtml(subtitle)}</p>` : ""}
+        ${prices}
+        ${renderTileStatus(action, state)}
+      </div>
+    `;
+  }
+
+  function hasProductSuggestions(message) {
+    return Boolean(message && !shouldHoldMessageExtras(message) && Array.isArray(message.actionProposals)
+      && message.actionProposals.length > 0 && message.actionProposals.every(isRichAddAction));
+  }
+
+  function renderProductSlider(actions, state) {
+    const pages = Math.ceil(actions.length / 2);
+    const hasNav = actions.length > 2;
+    const arrows = hasNav
+      ? `
+        <button class="cm-slider-nav cm-product-slider__arrow cm-product-slider__arrow--prev" type="button" data-action="product-slider-prev" aria-label="Suggestions pr\u00e9c\u00e9dentes">&lsaquo;</button>
+        <button class="cm-slider-nav cm-product-slider__arrow cm-product-slider__arrow--next" type="button" data-action="product-slider-next" aria-label="Suggestions suivantes">&rsaquo;</button>
+      `
+      : "";
+    const dots = hasNav
+      ? `<div class="cm-product-slider__dots" aria-hidden="true">${Array.from({ length: pages }, () => '<span class="cm-product-slider__dot"></span>').join("")}</div>`
+      : "";
+
+    return `
+      <div class="cm-product-slider-shell" data-slider-key="${escapeHtml(actions[0].actionId)}">
+        <div class="cm-product-slider__viewport">
+          <div class="cm-product-slider${actions.length <= 2 ? " cm-product-slider--single" : ""}" data-role="product-slider" role="region" aria-label="Suggestions de produits">${actions.map((action) => renderProductTile(action, state)).join("")}</div>
+          ${arrows}
+        </div>
+        ${dots}
+      </div>
+    `;
+  }
+
+  // Keeps arrows and pagination dots in sync with the slider's scroll position.
+  function syncProductSlider(slider) {
+    const shell = slider.closest(".cm-product-slider-shell");
+    if (!shell) {
+      return;
+    }
+
+    const maxScroll = slider.scrollWidth - slider.clientWidth;
+    const prev = shell.querySelector('[data-action="product-slider-prev"]');
+    const next = shell.querySelector('[data-action="product-slider-next"]');
+    if (prev) {
+      prev.disabled = slider.scrollLeft <= 1;
+    }
+    if (next) {
+      next.disabled = slider.scrollLeft >= maxScroll - 1;
+    }
+
+    const dots = shell.querySelectorAll(".cm-product-slider__dot");
+    if (dots.length > 0) {
+      const ratio = maxScroll > 0 ? slider.scrollLeft / maxScroll : 0;
+      const activeIndex = Math.round(ratio * (dots.length - 1));
+      dots.forEach((dot, index) => dot.classList.toggle("cm-product-slider__dot--active", index === activeIndex));
+    }
+  }
+
+  function bindProductSlider(slider) {
+    let frame = 0;
+    slider.addEventListener("scroll", () => {
+      if (frame) {
+        return;
+      }
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        syncProductSlider(slider);
+      });
+    }, { passive: true });
+
+    // Touch swipes scroll natively; this adds the same drag gesture for a mouse.
+    let startX = 0;
+    let startScroll = 0;
+    let dragging = false;
+    slider.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("button")) {
+        return;
+      }
+      dragging = true;
+      startX = event.clientX;
+      startScroll = slider.scrollLeft;
+    });
+    slider.addEventListener("pointermove", (event) => {
+      if (!dragging) {
+        return;
+      }
+      const delta = event.clientX - startX;
+      if (Math.abs(delta) > 4) {
+        slider.classList.add("cm-product-slider--dragging");
+      }
+      slider.scrollLeft = startScroll - delta;
+    });
+    const endDrag = () => {
+      if (!dragging) {
+        return;
+      }
+      dragging = false;
+      slider.classList.remove("cm-product-slider--dragging");
+      const tile = slider.querySelector(".cm-product-tile");
+      if (tile) {
+        const step = tile.getBoundingClientRect().width + 10;
+        slider.scrollTo({ left: Math.round(slider.scrollLeft / step) * step, behavior: "smooth" });
+      }
+    };
+    slider.addEventListener("pointerup", endDrag);
+    slider.addEventListener("pointerleave", endDrag);
+    slider.addEventListener("pointercancel", endDrag);
+
+    syncProductSlider(slider);
+  }
+
   function normalizeStorefrontImageUrl(rawValue) {
     if (typeof rawValue !== "string" || !rawValue.trim()) {
       return "";
@@ -1419,7 +1802,7 @@
     const status = state.actionStatusById && state.actionStatusById[action.actionId];
     const isResolved = status && ["executed", "failed", "declined", "expired"].indexOf(status.status) >= 0;
     const imageHtml = action.preview && action.preview.imageUrl
-      ? `<div class="cm-action-media"><img class="cm-action-media__img" src="${escapeHtml(action.preview.imageUrl)}" alt="${escapeHtml(action.preview.after || action.toolName || "Recommended product")}" loading="lazy"></div>`
+      ? `<div class="cm-action-media"><img class="cm-action-media__img" src="${escapeHtml(action.preview.imageUrl)}" alt="${escapeHtml(action.preview.productTitle || action.preview.after || action.toolName || "Recommended product")}" loading="lazy"></div>`
       : "";
     const preview = state.actionPreviewById && state.actionPreviewById[action.actionId];
     const previewHtml = preview
@@ -1432,6 +1815,13 @@
             : ""
       : "";
 
+    const buttonsHtml = isResolved ? "" : `
+          <div class="cm-action-buttons">
+            <button class="cm-action-button cm-action-button--approve" type="button" data-action="approve-cart-action" data-action-id="${escapeHtml(action.actionId)}" ${isPending ? "disabled" : ""}>${isPending ? "Application..." : action.payload.actionType === "add" ? "Ajouter au panier" : "Appliquer"}</button>
+            <button class="cm-action-button cm-action-button--decline" type="button" data-action="decline-cart-action" data-action-id="${escapeHtml(action.actionId)}" ${isPending ? "disabled" : ""}>Ignorer</button>
+          </div>
+        `;
+
     return `
       <div class="cm-action-card">
         <strong>${escapeHtml(isBudgetAction ? "Confirmer le plan budgetaire" : action.toolName || "Cart action")}</strong>
@@ -1441,12 +1831,7 @@
         ${!isBudgetAction && action.preview && action.preview.after ? `<p class="cm-action-preview">After: ${escapeHtml(action.preview.after)}</p>` : ""}
         ${previewHtml}
         ${renderActionStatus(action, state)}
-        ${isResolved ? "" : `
-          <div class="cm-action-buttons">
-            <button class="cm-action-button cm-action-button--approve" type="button" data-action="approve-cart-action" data-action-id="${escapeHtml(action.actionId)}" ${isPending ? "disabled" : ""}>${isPending ? "Application..." : action.payload.actionType === "add" ? "Ajouter au panier" : "Appliquer"}</button>
-            <button class="cm-action-button cm-action-button--decline" type="button" data-action="decline-cart-action" data-action-id="${escapeHtml(action.actionId)}" ${isPending ? "disabled" : ""}>Ignorer</button>
-          </div>
-        `}
+        ${buttonsHtml}
       </div>
     `;
   }
@@ -1463,6 +1848,10 @@
   function renderActionProposals(actions, state) {
     if (!Array.isArray(actions) || actions.length === 0) {
       return "";
+    }
+
+    if (actions.every(isRichAddAction)) {
+      return renderProductSlider(actions, state);
     }
 
     const allCompatibleAdds = actions.length > 1 && actions.every(isCompatibleAddProposal);
@@ -2202,7 +2591,7 @@
       ? state.cart.items.slice(0, 3).map((item) => `${escapeHtml(item.productTitle || "Product")} x${escapeHtml(item.quantity)}`).join("<br>")
       : "Add at least one product to enable cart-aware answers.";
     const messagesHtml = state.messages.map((message) => `
-      <article class="cm-message cm-message--${escapeHtml(message.role)}" data-message-id="${escapeHtml(message.id || "")}">
+      <article class="cm-message cm-message--${escapeHtml(message.role)}${hasProductSuggestions(message) ? " cm-message--wide" : ""}" data-message-id="${escapeHtml(message.id || "")}">
         <span class="cm-message__label">${message.role === "assistant" ? "CartMind" : "You"}</span>
         <div class="cm-message__content">${renderMessageContent(message, state)}</div>
         ${!shouldHoldMessageExtras(message) && Array.isArray(message.guidanceBlocks) && message.guidanceBlocks.length > 0
@@ -2217,6 +2606,15 @@
     // render() rebuilds the DOM: only animate the panel when it actually opens, not on every re-render
     const panelOpening = state.panelOpen && !instance.panelWasOpen;
     instance.panelWasOpen = state.panelOpen;
+
+    // Remember each suggestion slider's position so a re-render does not snap it back to the start.
+    const sliderScroll = {};
+    instance.mountNode.querySelectorAll(".cm-product-slider-shell").forEach((shell) => {
+      const track = shell.querySelector('[data-role="product-slider"]');
+      if (track) {
+        sliderScroll[shell.getAttribute("data-slider-key")] = track.scrollLeft;
+      }
+    });
 
     instance.mountNode.innerHTML = `
       <div class="cm-root">
@@ -2278,7 +2676,20 @@
     const messagesContainer = instance.mountNode.querySelector(".cm-messages");
     const actionButtons = instance.mountNode.querySelectorAll("[data-action-id][data-action]");
     const recommendationButtons = instance.mountNode.querySelectorAll('[data-action="add-recommendation-item"]');
-    const sliderButtons = instance.mountNode.querySelectorAll('[data-action="compatible-slider-prev"], [data-action="compatible-slider-next"], [data-action="recommendation-slider-prev"], [data-action="recommendation-slider-next"]');
+    const sliderButtons = instance.mountNode.querySelectorAll('[data-action="compatible-slider-prev"], [data-action="compatible-slider-next"], [data-action="recommendation-slider-prev"], [data-action="recommendation-slider-next"], [data-action="product-slider-prev"], [data-action="product-slider-next"]');
+
+    instance.mountNode.querySelectorAll(".cm-product-slider-shell").forEach((shell) => {
+      const track = shell.querySelector('[data-role="product-slider"]');
+      if (!track) {
+        return;
+      }
+
+      const saved = sliderScroll[shell.getAttribute("data-slider-key")];
+      if (saved) {
+        track.scrollLeft = saved;
+      }
+      bindProductSlider(track);
+    });
 
     if (toggleButton) {
       toggleButton.addEventListener("click", () => {
@@ -2380,17 +2791,18 @@
     if (sliderButtons && sliderButtons.length > 0) {
       sliderButtons.forEach((button) => {
         button.addEventListener("click", () => {
-          const shell = button.closest(".cm-compatible-slider-shell") || button.closest(".cm-recommendation-slider-shell");
-          const slider = shell ? shell.querySelector('[data-role="compatible-slider"], [data-role="recommendation-slider"]') : null;
+          const shell = button.closest(".cm-product-slider-shell") || button.closest(".cm-compatible-slider-shell") || button.closest(".cm-recommendation-slider-shell");
+          const slider = shell ? shell.querySelector('[data-role="product-slider"], [data-role="compatible-slider"], [data-role="recommendation-slider"]') : null;
           if (!slider) {
             return;
           }
 
           const action = button.getAttribute("data-action") || "";
           const direction = action.indexOf("-prev") > 0 ? -1 : 1;
-          const firstCard = slider.querySelector(".cm-action-card") || slider.querySelector(".cm-recommendation-card");
-          const step = firstCard ? firstCard.getBoundingClientRect().width + 12 : slider.clientWidth;
-          slider.scrollBy({ left: direction * step, behavior: "smooth" });
+          const firstCard = slider.querySelector(".cm-product-tile") || slider.querySelector(".cm-action-card") || slider.querySelector(".cm-recommendation-card");
+          const gap = firstCard && firstCard.classList.contains("cm-product-tile") ? 10 : 12;
+          const step = firstCard ? firstCard.getBoundingClientRect().width + gap : slider.clientWidth;
+          slider.scrollBy({ left: direction * step * (firstCard && firstCard.classList.contains("cm-product-tile") ? 2 : 1), behavior: "smooth" });
         });
       });
     }

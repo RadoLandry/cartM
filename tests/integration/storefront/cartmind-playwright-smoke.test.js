@@ -172,6 +172,85 @@ test.describe('conversation history', () => {
   });
 });
 
+test.describe('product suggestion tiles', () => {
+  test('renders a two-column grid of tiles with a + button, discount, brand line and prices', async ({ page }) => {
+    await mountConversationPreview(page);
+    await page.route('**/apps/cartmind-chat/chat-bootstrap', (route) => route.fulfill({ json: {
+      ok: true, bootstrap: { sessionKey: 's', streamToken: 't', expiresAt: new Date(Date.now() + 60000).toISOString(), chatUrl: '/chat-stream' },
+    } }));
+    const proposal = (id, preview) => ({ type: 'tool-action-proposed', action: {
+      actionId: id, toolName: 'addToCart', shop: 'preview.myshopify.com', sessionKey: 's',
+      confirmationToken: 'c', expiresAt: new Date(Date.now() + 60000).toISOString(),
+      payload: { actionType: 'add', merchandiseId: `gid://shopify/ProductVariant/${id}`, quantity: 1 },
+      preview: { vendor: 'Venum', ...preview },
+    } });
+    await page.route('**/apps/cartmind-chat/chat-actions-confirm', (route) => {
+      const request = route.request().postDataJSON();
+      return route.fulfill({ json: { ok: true, result: { actionId: request.actionId, status: 'declined' } } });
+    });
+    await page.route('**/chat-stream', (route) => route.fulfill({ contentType: 'text/event-stream', body: [
+      { type: 'text-delta', text: 'Voici des suggestions.' },
+      proposal('9', {
+        after: 'Add 1 x Gants de Boxe Venum Contender Shockwave - Noir',
+        productTitle: 'Gants de Boxe Venum Contender Shockwave - Noir', price: '29,99 €', compareAtPrice: '54,90 €',
+        discountLabel: 'Réduction 45 %', reason: 'Complète votre panier : gants',
+      }),
+      proposal('10', {
+        after: 'Add 1 x Protège-dents Venum Challenger - Noir / Taille unique',
+        productTitle: 'Protège-dents Venum Challenger - Noir', variantTitle: 'Taille unique', price: '8,99 €',
+      }),
+      proposal('11', { after: 'Add 1 x Bandes Venum Kontact - Khaki', productTitle: 'Bandes de Boxe Venum Kontact - Khaki', price: '12,99 €' }),
+      proposal('12', { after: 'Add 1 x Short Venum Gladiator - Noir', productTitle: 'Short Venum Gladiator - Noir', price: '39,99 €' }),
+      proposal('13', { after: 'Add 1 x Rashguard Venum Tempest - Noir', productTitle: 'Rashguard Venum Tempest - Noir', price: '44,99 €' }),
+    ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') }));
+    await page.locator('textarea').fill('Que me manque-t-il ?');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+
+    const tiles = page.locator('.cm-product-tile');
+    await expect(tiles).toHaveCount(5);
+    const first = await tiles.nth(0).boundingBox();
+    const second = await tiles.nth(1).boundingBox();
+    expect(Math.abs(first.y - second.y)).toBeLessThan(2);
+    expect(second.x).toBeGreaterThan(first.x + first.width - 1);
+
+    await expect(tiles.nth(0).locator('.cm-product-tile__discount')).toHaveText('Réduction 45 %');
+    await expect(tiles.nth(0).locator('.cm-product-tile__brand')).toHaveText('Venum Contender');
+    await expect(tiles.nth(0).locator('.cm-product-tile__subtitle')).toHaveText('Gants de Boxe Shockwave - Noir');
+    await expect(tiles.nth(0).locator('.cm-product-tile__was')).toHaveText('54,90 €');
+    await expect(tiles.nth(0).locator('.cm-product-tile__prices')).toContainText('29,99 €');
+    await expect(tiles.nth(1).locator('.cm-product-tile__brand')).toHaveText('Venum Challenger');
+    await expect(tiles.nth(1).locator('.cm-product-tile__subtitle')).toHaveText('Protège-dents - Noir \u00b7 Taille unique');
+    await expect(tiles.nth(1).locator('.cm-product-tile__discount')).toHaveCount(0);
+    await expect(tiles.nth(1).locator('.cm-product-tile__add')).toHaveText('+');
+    await expect(page.locator('.cm-messages')).not.toContainText('addToCart');
+    await expect(page.locator('.cm-messages')).not.toContainText('Awaiting');
+
+    const slider = page.locator('[data-role="product-slider"]');
+    const prev = page.locator('[data-action="product-slider-prev"]');
+    const next = page.locator('[data-action="product-slider-next"]');
+    await expect(page.locator('.cm-product-slider__dot')).toHaveCount(3);
+    await expect(prev).toBeDisabled();
+    await expect(next).toBeEnabled();
+    const imageBox = await tiles.nth(0).locator('.cm-product-tile__media').boundingBox();
+    const nextBox = await next.boundingBox();
+    expect(Math.abs((nextBox.y + nextBox.height / 2) - (imageBox.y + imageBox.height / 2))).toBeLessThan(3);
+    expect(await slider.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+    await next.click();
+    await expect.poll(() => slider.evaluate((el) => el.scrollLeft)).toBeGreaterThan(50);
+    await expect(prev).toBeEnabled();
+    await expect(page.locator('.cm-product-slider__dot').nth(1)).toHaveClass(/cm-product-slider__dot--active/);
+
+    // a re-render (dismissing a visible tile) must not send the slider back to the start
+    await page.waitForTimeout(800);
+    const before = await slider.evaluate((el) => el.scrollLeft);
+    expect(before).toBeGreaterThan(200);
+    await tiles.nth(2).locator('.cm-product-tile__dismiss').click();
+    await expect(page.locator('.cm-product-tile__status')).toHaveText('Ignor\u00e9');
+    expect(await slider.evaluate((el) => el.scrollLeft)).toBeGreaterThan(before - 5);
+  });
+});
+
 test.describe('cart confirmation regression', () => {
   for (const outcome of ['success', 'wrong-quantity', 'replay', 'ambiguous', 'expired']) {
     test(`resumes the swap without fictitious success or duplicate execution: ${outcome}`, async ({ page }) => {

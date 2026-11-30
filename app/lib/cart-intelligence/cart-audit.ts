@@ -115,6 +115,16 @@ export function describeGearRole(role: GearRole, lang: "fr" | "en") {
   return ROLE_LABELS[lang][role];
 }
 
+const ROLE_SHORT_LABELS: Record<"fr" | "en", Record<GearRole, string>> = {
+  en: { gloves: "Gloves", protective: "Hand protection", shin_guards: "Shin guards", bottom: "Shorts / pants", top: "Top", gi: "Gi", unknown: "" },
+  fr: { gloves: "Gants", protective: "Protection des mains", shin_guards: "Protège-tibias", bottom: "Short / pantalon", top: "Haut", gi: "Kimono", unknown: "" },
+};
+
+// Short noun used on product cards, e.g. "Protection des mains"; empty when the type is unknown.
+export function describeGearRoleShort(role: GearRole, lang: "fr" | "en") {
+  return ROLE_SHORT_LABELS[lang][role];
+}
+
 function formatFindingFact(finding: BulkQuantityFinding, lang: "fr" | "en") {
   const label = finding.variantTitle ? `${finding.title} (${finding.variantTitle})` : finding.title;
   return lang === "fr"

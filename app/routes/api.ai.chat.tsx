@@ -13,6 +13,7 @@ import {
   resolveCompatibleAddActionProposals,
   isCompatibleDiscoveryQuestion,
   buildCartAnalysisContext,
+  enrichAddActionPreviews,
   listCartComplementProducts,
   listRememberedCatalogTitles,
   listRememberedCatalogProducts,
@@ -770,6 +771,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         ),
       }));
       const offerCardEvents = [...catalogCardEvents, ...colorCardEvents];
+      await enrichAddActionPreviews(
+        parsed.data,
+        [...toolActionEvents, ...offerCardEvents].map((event) => event.action),
+        toCopyLang(detectMessageLocale(latestRawMessage)),
+      ).catch(() => undefined);
 
       // 2. Guidance blocks structurés (cart-aware, rule-based)
       for (const block of visibleGuidanceBlocks) {

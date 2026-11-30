@@ -46,6 +46,7 @@ import {
   auditCart,
   buildCartAuditFallbackText,
   detectGearRole,
+  describeGearRoleShort,
   formatCartAuditForPrompt,
   type GearRole,
 } from "../cart-intelligence/cart-audit";
@@ -2459,6 +2460,73 @@ async function findProductsForMissingRoles(
       price: variant?.price === null || variant?.price === undefined ? null : Number(variant.price),
     };
   });
+}
+
+// Adds shopper-facing product details (clean title, brand, type, price, discount, why it is
+// suggested) to add-to-cart cards so they render as product tiles instead of a raw sentence.
+export async function enrichAddActionPreviews(
+  input: StorefrontChatRequest,
+  actions: CartToolAction[],
+  lang: "fr" | "en",
+): Promise<void> {
+  const addActions = actions.filter((action) => action.payload.actionType === "add" && action.preview);
+  if (addActions.length === 0) return;
+
+  const variantIds = Array.from(new Set(addActions.flatMap((action) => (
+    action.payload.actionType === "add" ? [action.payload.merchandiseId] : []
+  ))));
+
+  const variants = await db.productVariant?.findMany({
+    where: { shopifyVariantId: { in: variantIds } },
+    select: {
+      shopifyVariantId: true,
+      title: true,
+      price: true,
+      compareAtPrice: true,
+      product: {
+        select: {
+          title: true,
+          vendor: true,
+          productType: true,
+          tags: true,
+          categoryTags: true,
+          disciplineTags: true,
+        },
+      },
+    },
+  }).catch(() => []) ?? [];
+  const byVariantId = new Map(variants.map((variant) => [variant.shopifyVariantId, variant]));
+  const formatter = new Intl.NumberFormat(lang === "fr" ? "fr-FR" : "en-US", { style: "currency", currency: input.cart.currencyCode });
+
+  for (const action of addActions) {
+    if (action.payload.actionType !== "add" || !action.preview) continue;
+    const variant = byVariantId.get(action.payload.merchandiseId);
+    if (!variant) continue;
+
+    const { product } = variant;
+    const price = variant.price === null || variant.price === undefined ? 0 : Number(variant.price);
+    const compareAt = variant.compareAtPrice === null || variant.compareAtPrice === undefined ? 0 : Number(variant.compareAtPrice);
+    const discountPercent = price > 0 && compareAt > price ? Math.round((1 - price / compareAt) * 100) : 0;
+    const roleLabel = describeGearRoleShort(detectProductCompatibilityRole(product), lang);
+    const variantTitle = variant.title && variant.title !== "Default Title" ? variant.title : undefined;
+
+    Object.assign(action.preview, {
+      productTitle: product.title,
+      ...(variantTitle ? { variantTitle } : {}),
+      ...(product.vendor ? { vendor: product.vendor } : {}),
+      ...(product.productType ? { productType: product.productType } : {}),
+      ...(price > 0 ? { price: formatter.format(price) } : {}),
+      ...(discountPercent > 0
+        ? {
+            compareAtPrice: formatter.format(compareAt),
+            discountLabel: lang === "fr" ? `Réduction ${discountPercent} %` : `${discountPercent}% off`,
+          }
+        : {}),
+      ...(roleLabel
+        ? { reason: lang === "fr" ? `Complète votre panier : ${roleLabel.toLowerCase()}` : `Completes your cart: ${roleLabel.toLowerCase()}` }
+        : {}),
+    });
+  }
 }
 
 export async function resolveCompatibleAddActionProposal(
