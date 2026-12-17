@@ -1,6 +1,8 @@
 ﻿// Locale and intent detection for the storefront chat. Supported shopper markets:
 // NL, FR, CH (de/fr/it), DE, IT, ES, UK/US/EN, JP, RU. ROW and unknown text fall back to English.
 
+import { extractMeasurementsFromText } from "./size-consistency";
+
 export type ChatLocale = "en" | "fr" | "de" | "nl" | "it" | "es" | "ja" | "ru";
 
 export const CHAT_LOCALE_NAMES: Record<ChatLocale, string> = {
@@ -240,7 +242,8 @@ const CART_ANALYSIS_RE = new RegExp([
   "\\b(?:analys\\w*|audit\\w*|review|check|evaluat\\w*|[eé]valu\\w*|v[eé]rifi\\w*)\\b[^?.!]*\\b(?:panier|cart|basket|kit|gear|[eé]quipement)\\b",
   "\\b(?:what|anything)(?:'s|\\s+is)?\\s+(?:still\\s+)?missing\\b",
   "\\bmissing\\s+(?:from|in)\\s+(?:my|the)\\s+(?:cart|kit|gear|setup)\\b",
-  "\\bqu\\W*est\\W*ce\\s+qui\\s+(?:me\\s+)?manque\\b",
+  "\\bqu\\W*(?:est\\W*ce|es|est)\\s+qui\\s+(?:me\\s+)?manque\\b",
+  "\\bqu\\W*est\\W*ce\\s+qu\\W*il\\s+(?:me\\s+)?manque\\b",
   "\\b(?:ce\\s+qui|que)\\s+(?:me\\s+)?manque\\b",
   "\\bil\\s+(?:me\\s+)?manque\\b",
   "\\bmanque-?t-?il\\b",
@@ -259,11 +262,187 @@ export function isColorQuestion(message: string) {
   return COLOR_QUESTION_RE.test(message);
 }
 
+// Product types a shopper can ask for by name, matched against catalog title/type/tags (diacritics stripped).
+const PRODUCT_KINDS: Array<{ key: string; request: RegExp; catalog: RegExp }> = [
+  { key: "shorts", request: /\b(?:shorts?|fightshorts?|spats?|trunks?)\b/, catalog: /\b(?:shorts?|fightshorts?|spats?|trunks?)\b/ },
+  { key: "pants", request: /\b(?:pantalons?|joggers?|joggings?|leggings?|pants|trousers|sweatpants)\b/, catalog: /\b(?:pantalons?|joggers?|joggings?|leggings?|pants|trousers)\b/ },
+  { key: "tops", request: /\b(?:t-?shirts?|tees?|hoodies?|sweats?|sweatshirts?|vestes?|jackets?|maillots?|debardeurs?|tanks?|polos?)\b/, catalog: /\b(?:t-?shirts?|tees?|hoodies?|sweats?|sweatshirts?|vestes?|jackets?|maillots?|debardeurs?|tanks?|polos?)\b/ },
+  { key: "rashguard", request: /\b(?:rash\s?guards?|compressions?)\b/, catalog: /\b(?:rash\s?guards?|compressions?)\b/ },
+  { key: "gloves", request: /\b(?:gants?|gloves?)\b/, catalog: /\b(?:gants?|gloves?)\b/ },
+  { key: "wraps", request: /\b(?:bandes?|bandages?|wraps?)\b/, catalog: /\b(?:bandes?|bandages?|wraps?)\b/ },
+  { key: "mouthguard", request: /\b(?:protege[-\s]?(?:dents?|bouche)|garde[-\s]?bouche|bouche|mouth\s?guards?|gum\s?shields?)\b/, catalog: /\b(?:protege[-\s]?(?:dents?|bouche)|garde[-\s]?bouche|mouth\s?guards?|gum\s?shields?)\b/ },
+  { key: "headgear", request: /\b(?:casques?|head\s?guards?|headgear)\b/, catalog: /\b(?:casques?|head\s?guards?|headgear)\b/ },
+  { key: "shinguards", request: /\b(?:protege[-\s]?tibias?|shin\s?guards?)\b/, catalog: /\b(?:protege[-\s]?tibias?|shin\s?guards?)\b/ },
+  { key: "groinguard", request: /\b(?:coquilles?|groin\s?guards?|cups?)\b/, catalog: /\b(?:coquilles?|groin\s?guards?|cups?)\b/ },
+  { key: "gi", request: /\b(?:kimonos?|gi)\b/, catalog: /\b(?:kimonos?|gi)\b/ },
+  { key: "shoes", request: /\b(?:chaussures?|shoes?|boots?|bottines?)\b/, catalog: /\b(?:chaussures?|shoes?|boots?|bottines?)\b/ },
+  { key: "bags", request: /\b(?:sacs?|bags?|sacoche)\b/, catalog: /\b(?:sacs?|bags?|sacoche)\b/ },
+  { key: "ropes", request: /\b(?:cordes?\s+a\s+sauter|jump\s?ropes?|skipping\s?ropes?)\b/, catalog: /\b(?:cordes?|jump\s?ropes?|skipping)\b/ },
+];
+
+const PRODUCT_AVAILABILITY_RE = leadingBoundaryRegExp([
+  "vous\\s+(?:n'?\\s*)?avez|avez-?vous|auriez-?vous|vendez-?vous|vous\\s+vendez|y\\s+a-?t-?il",
+  "(?:do|does)\\s+(?:you|the\\s+(?:shop|store))\\s+(?:have|sell|carry|stock)|have\\s+you\\s+got|you\\s+(?:don'?t|do\\s+not)\\s+have|is\\s+there|are\\s+there",
+  "habt\\s+ihr|haben\\s+sie|gibt\\s+es|hebben\\s+jullie|avete|hai|tenete|ten[eé]is|tienen",
+]);
+
+const PRODUCT_SEEK_RE = leadingBoundaryRegExp([
+  "je\\s+(?:cherche|recherche|voudrais|veux|souhaite)|j'?\\s*(?:aimerais|cherche)|il\\s+me\\s+faut|j'?ai\\s+besoin\\s+d",
+  "(?:montre|propose|trouve)(?:z|r)?(?:-?\\s*moi)?\\s+(?:un|une|des|du|de\\s+la|les)",
+  "(?:recommande|conseille|sugg[eè]re)(?:z|r)?(?:-?\\s*moi)?\\s+(?:un|une|des|du|de\\s+la|quelques)",
+  "(?:des|un|une)\\s+(?:\\w+\\s+){0,2}(?:qui|qu')\\s*(?:va|vont|irait|iraient|s'?accorde\\w*)\\s+avec",
+  "(?:i(?:'m|\\s+am)\\s+looking\\s+for|looking\\s+for|i\\s+(?:need|want|would\\s+like)|show\\s+me|find\\s+me)",
+  "(?:recommend|suggest)\\s+(?:me\\s+)?(?:a|an|some)\\s",
+  "ich\\s+(?:suche|brauche)|ik\\s+zoek|cerco|busco|necesito",
+]);
+
+function findRequestedProductKind(message: string) {
+  const text = stripDiacritics(message);
+  // The first kind named is the one being sought ("gants qui vont avec le short" wants gloves).
+  let best: { kind: (typeof PRODUCT_KINDS)[number]; index: number } | null = null;
+  for (const kind of PRODUCT_KINDS) {
+    const index = text.search(kind.request);
+    if (index >= 0 && (!best || index < best.index)) best = { kind, index };
+  }
+  return best;
+}
+
+export function detectRequestedProductKind(message: string) {
+  return findRequestedProductKind(message)?.kind ?? null;
+}
+
+/** Every product type named in a text, in order of appearance. */
+export function detectProductKindsInText(text: string) {
+  const normalized = stripDiacritics(text);
+  return PRODUCT_KINDS
+    .map((kind) => ({ kind, index: normalized.search(kind.request) }))
+    .filter((entry) => entry.index >= 0)
+    .sort((left, right) => left.index - right.index)
+    .map((entry) => entry.kind);
+}
+
+const SHOW_FOLLOW_UP_RE = /\b(?:montre|montrez|montrer|affiche|afficher|fais?\s+voir|voir|presente|show|display|see)\b|je\s+(?:choisirai|verrai)|i(?:'ll|\s+will)\s+(?:choose|pick|decide)/;
+const AFFIRMATIVE_RE = /^(?:oui|ok|okay|yes|yep|sure|d'accord|volontiers|bien sur|vas-y|allez-y|go)(?:[\s,.!]+(?:svp|s'il vous plait|merci|please))?[\s.!]*$/;
+const ASSISTANT_OFFER_RE = /(?:souhaitez|voulez|desirez|aimeriez)[- ]vous|want me to|would you like|shall i|puis-je|je peux vous|aider? a (?:trouver|choisir)|montrer|afficher/;
+const CART_ACTION_PROMPT_RE = /confirmez|confirm below|appliquer|apply|ignorer/;
+
+const LEVEL_REPLY_RE = /\b(?:debutante?|novice|intermediaire|avance|confirme|beginner|intermediate|advanced)\b/;
+
+export function productKindByKey(key: string) {
+  return PRODUCT_KINDS.find((kind) => kind.key === key) ?? null;
+}
+
+/**
+ * The shopper's short reply continues a conversation where the assistant just named gear types:
+ * "show them to me", "oui" to an offer to find them, or an answer (measurements, discipline, level)
+ * to its question. They want to see products, not another question.
+ */
+export function isGearFollowUpReply(messages: Array<{ role: string; content: string }>) {
+  const latest = messages[messages.length - 1];
+  if (!latest || latest.role !== "user" || latest.content.length > 140) return false;
+
+  const previousAssistant = [...messages.slice(0, -1)].reverse().find((message) => message.role === "assistant");
+  if (!previousAssistant) return false;
+
+  const reply = stripDiacritics(latest.content.trim());
+  const assistantText = stripDiacritics(previousAssistant.content);
+  if (CART_ACTION_PROMPT_RE.test(assistantText) || detectRequestedProductKind(latest.content)) return false;
+
+  const asksQuestion = previousAssistant.content.includes("?");
+  return SHOW_FOLLOW_UP_RE.test(reply)
+    || (AFFIRMATIVE_RE.test(reply) && ASSISTANT_OFFER_RE.test(assistantText))
+    || (asksQuestion && Object.keys(extractMeasurementsFromText(latest.content)).length > 0)
+    || (asksQuestion && reply.length <= 40 && (DISCIPLINE_MENTION_RE.test(reply) || LEVEL_REPLY_RE.test(reply)));
+}
+
+/** Gear types named by the assistant's last message, minus those already in the cart. */
+export function findShowFollowUpKinds(
+  messages: Array<{ role: string; content: string }>,
+  cartTitles: string[],
+  maxKinds = 4,
+) {
+  if (!isGearFollowUpReply(messages)) return null;
+  const previousAssistant = [...messages.slice(0, -1)].reverse().find((message) => message.role === "assistant");
+  if (!previousAssistant) return null;
+
+  const cartKinds = new Set(detectProductKindsInText(cartTitles.join(" ")).map((kind) => kind.key));
+  const kinds = detectProductKindsInText(previousAssistant.content).filter((kind) => !cartKinds.has(kind.key)).slice(0, maxKinds);
+  return kinds.length > 0 ? kinds : null;
+}
+
+export function productMatchesKind(kind: { catalog: RegExp }, productText: string) {
+  return kind.catalog.test(stripDiacritics(productText));
+}
+
+const PRODUCT_KIND_QUERIES: Record<string, string> = {
+  shorts: "short de boxe muay thai fightshort training",
+  pants: "pantalon jogging legging sport de combat",
+  tops: "t-shirt sweat veste sport de combat",
+  rashguard: "rashguard compression manches longues",
+  gloves: "gants de boxe entraînement sparring",
+  wraps: "bandes de boxe bandages de mains",
+  mouthguard: "protège-dents",
+  headgear: "casque de protection boxe",
+  shinguards: "protège-tibias",
+  groinguard: "coquille protection",
+  gi: "kimono gi",
+  shoes: "chaussures de boxe",
+  bags: "sac de sport",
+  ropes: "corde à sauter",
+};
+
+/**
+ * Search text for the product type being requested. The raw message also names the cart item it
+ * should go with ("des gants qui vont avec le short"), which would pull that item's own type
+ * to the top of a vector search and crowd out the type actually requested.
+ */
+export function buildProductKindSearchQuery(kind: { key: string }, message: string) {
+  const discipline = stripDiacritics(message).match(DISCIPLINE_MENTION_RE)?.[0];
+  return [PRODUCT_KIND_QUERIES[kind.key] ?? message, discipline].filter(Boolean).join(" ");
+}
+
+// "Do you have shorts in my size?": a catalog lookup, even though it mentions a size.
+// A cart reference only makes it a cart question when it comes before the product type
+// ("ces gants"); after it ("des gants qui vont avec ce short") it is the context of the request.
+export function isProductSearchIntent(message: string) {
+  const raw = message.trim();
+  if (!raw) return false;
+  const text = stripDiacritics(raw);
+  const requested = findRequestedProductKind(raw);
+  const referenceScope = requested ? text.slice(0, requested.index) : text;
+  if (CART_REFERENCE_RE.test(referenceScope)) return false;
+  if (PRODUCT_AVAILABILITY_RE.test(text)) return true;
+  return requested !== null && PRODUCT_SEEK_RE.test(text);
+}
+
+const ASSISTANT_SIZE_QUESTION_RE = /\?\s*$|\b(?:poids|taille|weight|height|kg|cm)\b[^.!]*\?/i;
+
+/**
+ * When the shopper's latest message only answers a sizing question the assistant asked while
+ * helping them find a product ("des gants qui vont avec le short" → "1m70, 70kg"), returns that
+ * earlier request so the answer stays about the product instead of becoming a cart audit.
+ */
+export function findPendingProductRequest(messages: Array<{ role: string; content: string }>) {
+  const latest = messages[messages.length - 1];
+  if (!latest || latest.role !== "user") return null;
+
+  const previousAssistant = [...messages.slice(0, -1)].reverse().find((message) => message.role === "assistant");
+  if (!previousAssistant || !ASSISTANT_SIZE_QUESTION_RE.test(previousAssistant.content.trim())) return null;
+
+  const earlierUserMessages = messages.slice(0, -1).filter((message) => message.role === "user").slice(-3).reverse();
+  for (const message of earlierUserMessages) {
+    if (!isProductSearchIntent(message.content)) continue;
+    const kind = detectRequestedProductKind(message.content);
+    return kind ? { kind, request: message.content, assistantReply: previousAssistant.content } : null;
+  }
+  return null;
+}
+
 // Messages that the deterministic rule engine answers better than the LLM:
 // cart mutations, sizing, budget, comparison and explanations of cart recommendations.
 // Discipline names alone (boxing, MMA…) are deliberately absent so shop questions reach the LLM.
 const RULE_ENGINE_INTENT_RE = /\b(budget|optimi[sz]|compare|add|remove|swap|quantit|quantity|sizes?|fit|sparring|combat|tailles?|pratique|adapt[eé]|recommend|recommand|suggest|sugg[eè]re|conseil|propose|s['’]?accorde|accorde|va\s+bien|works?\s+well|goes?\s+well)\b/;
 
 export function isRuleEngineIntent(message: string) {
-  return RULE_ENGINE_INTENT_RE.test(message) && !isGeneralShopIntent(message);
+  return RULE_ENGINE_INTENT_RE.test(message) && !isGeneralShopIntent(message) && !isProductSearchIntent(message);
 }

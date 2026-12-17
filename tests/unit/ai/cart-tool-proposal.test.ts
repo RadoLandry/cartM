@@ -317,6 +317,23 @@ describe("cart tool proposal inference", () => {
     }
   });
 
+  it.each([[[], "empty cart"], [[{ lineId: "gloves", productId: "55", productTitle: "Gants", variantId: "551", variantTitle: "12 oz", quantity: 1 }], "cart with items"]])(
+    "leaves a bare size to the assistant when no cart size question is pending (%#)",
+    async (items) => {
+      const request = makeStorefrontChatRequest({
+        sessionKey: "bare-size-answer",
+        cart: { currencyCode: "EUR", items },
+        messages: [
+          { role: "user", content: "Je débute en boxe, que me conseillez-vous ?" },
+          { role: "assistant", content: "Quel est votre poids ou votre taille ?" },
+          { role: "user", content: "M" },
+        ],
+      });
+
+      expect(await resolveCartToolActionProposal(request)).toEqual({ status: "no_action" });
+    },
+  );
+
   it("keeps an explicit quantity request separate from a size change", async () => {
     const proposal = await buildCartToolActionProposal(makeStorefrontChatRequest({
       messages: [{ role: "user", content: "change quantity to 3" }],

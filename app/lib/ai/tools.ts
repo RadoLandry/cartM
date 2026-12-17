@@ -607,7 +607,11 @@ export async function resolveCartToolActionProposal(input: StorefrontChatRequest
       _swapTargetLine: line,
       _requestedVariantId: null,
       _requestedVariantLabel: latest.replace(/^(?:taille|size)\s+/i, "").replace(/[.!]$/, "").trim(),
-    } : { clarification: { code: "TARGET_REQUIRED" } };
+    } : input.cart.items.length === 0 || input.messages.some((message) => message.role === "assistant")
+      // No cart line was awaiting a size: a bare size is an answer to another question
+      // (e.g. body size or glove size), so leave it to the conversational model.
+      ? null
+      : { clarification: { code: "TARGET_REQUIRED" } };
   }
 
   if (inferred && "clarification" in inferred) {

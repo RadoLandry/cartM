@@ -139,7 +139,7 @@ function formatFindingQuestion(lang: "fr" | "en") {
 }
 
 // Facts handed to the LLM so its analysis rests on the deterministic audit, not on guesses.
-export function formatCartAuditForPrompt(audit: CartAuditResult, lang: "fr" | "en") {
+export function formatCartAuditForPrompt(audit: CartAuditResult, lang: "fr" | "en", options: { omitMissing?: boolean } = {}) {
   const lines: string[] = [];
   for (const finding of audit.findings) {
     lines.push(`${formatFindingFact(finding, lang)} ${lang === "fr" ? "Demandez au client si c'est voulu (club, équipe) ou si la quantité est une erreur." : "Ask the shopper whether this is intended (club, team) or a quantity mistake."}`);
@@ -153,7 +153,9 @@ export function formatCartAuditForPrompt(audit: CartAuditResult, lang: "fr" | "e
     );
   }
 
-  if (audit.missingRoles.length > 0) {
+  if (options.omitMissing) {
+    // The caller supplies its own, more precise list of missing gear.
+  } else if (audit.missingRoles.length > 0) {
     lines.push(
       lang === "fr"
         ? `Types d'équipement qui manquent probablement (par priorité) : ${audit.missingRoles.map((role) => ROLE_LABELS.fr[role]).join(" ; ")}. Ne proposez jamais un type déjà présent dans le panier comme accessoire.`

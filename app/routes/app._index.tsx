@@ -256,10 +256,7 @@ export default function Index() {
       <s-section slot="aside" heading="Shortcuts">
         <s-stack direction="block" gap="small-300">
           <Link to="/app/knowledge-graph">Knowledge graph</Link>
-          <Link to="/app/bundles">Bundle manager</Link>
-          <Link to="/app/thresholds">Threshold manager</Link>
           <Link to="/app/settings">AI settings</Link>
-          <Link to="/app/analytics">Analytics</Link>
         </s-stack>
       </s-section>
     </s-page>

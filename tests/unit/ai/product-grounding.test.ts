@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { buildUngroundedProductFallback, findUngroundedProductMentions } from "../../../app/lib/ai/product-grounding";
+import { buildUngroundedProductFallback, findUngroundedProductMentions, isProductTitleMentioned } from "../../../app/lib/ai/product-grounding";
+
+describe("isProductTitleMentioned", () => {
+  it("matches despite case, accents, dash style and markdown", () => {
+    const text = "1. **Gants de boxe Venum Contender 1.5 — Blanc/Argent** - 40,00 €";
+
+    expect(isProductTitleMentioned(text, "Gants de Boxe Venum Contender 1.5 - Blanc/Argent")).toBe(true);
+  });
+
+  it("does not match another colorway of the same product", () => {
+    const text = "1. **Gants de boxe Venum Contender 1.5 - Noir/Noir** - 40,00 €";
+
+    expect(isProductTitleMentioned(text, "Gants de Boxe Venum Contender 1.5 - Blanc/Argent")).toBe(false);
+  });
+});
 
 const KNOWN_TITLES = [
   "Rashguard À Manches Longues pour Hommes Venum Tempest - Noir/Gris",

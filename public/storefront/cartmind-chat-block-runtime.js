@@ -1943,6 +1943,31 @@
     }
   }
 
+  async function resolveLiveVariantId(preview) {
+    const handle = preview && preview.productHandle;
+    if (!handle) {
+      return "";
+    }
+
+    try {
+      const response = await window.fetch(`/products/${encodeURIComponent(handle)}.js`, {
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) {
+        return "";
+      }
+      const product = await response.json();
+      const variants = Array.isArray(product && product.variants) ? product.variants : [];
+      const wanted = preview.variantTitle ? String(preview.variantTitle).trim().toLowerCase() : "";
+      const match = variants.find((variant) => variant.available && String(variant.title || "").trim().toLowerCase() === wanted)
+        || (wanted ? null : variants.find((variant) => variant.available));
+      return match ? String(match.id) : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
   async function fetchLatestStorefrontCart(fallbackCart) {
     const response = await window.fetch("/cart.js", {
       method: "GET",
@@ -2085,10 +2110,25 @@
           throw new Error("Requested variant is invalid for add-to-cart.");
         }
 
-        await postStorefrontCartMutation("/cart/add.js", {
-          id: variantId,
-          quantity: action.payload.quantity,
-        });
+        try {
+          await postStorefrontCartMutation("/cart/add.js", {
+            id: variantId,
+            quantity: action.payload.quantity,
+          });
+        } catch (error) {
+          // The synced variant id can be stale; re-resolve it from the live product before giving up.
+          const liveVariantId = /cannot find variant/i.test(error && error.message ? error.message : "")
+            ? await resolveLiveVariantId(action.preview)
+            : "";
+          if (!liveVariantId || liveVariantId === variantId) {
+            throw error;
+          }
+          await postStorefrontCartMutation("/cart/add.js", {
+            id: liveVariantId,
+            quantity: action.payload.quantity,
+          });
+          action.payload.merchandiseId = liveVariantId;
+        }
         break;
       }
 

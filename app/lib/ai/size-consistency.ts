@@ -118,6 +118,24 @@ export function providesShopperMeasurements(text: string) {
   return measurements.heightCm !== undefined || measurements.weightKg !== undefined;
 }
 
+/** Clothing size a shopper states ("taille M", "size XL", "en L"); the most recent mention wins. */
+export function extractShopperClothingSize(messages: Array<{ role: string; content: string }>): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message || message.role !== "user") continue;
+
+    const match = message.content.match(/\b(?:taille|size|en|in|du)\s*:?\s*(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)(?![\w'’])/i);
+    if (match?.[1]) return SIZE_LABELS[SIZE_ALIASES[normalizeSizeToken(match[1])] ?? -1];
+  }
+
+  return undefined;
+}
+
+/** True when a variant title (for example "M / Black") carries the given clothing size. */
+export function variantTitleHasSize(variantTitle: string, size: string) {
+  return parseApparelSize(variantTitle)?.label === size;
+}
+
 /** Collects measurements across the conversation; the most recent mention wins. */
 export function extractShopperMeasurements(messages: Array<{ role: string; content: string }>): ShopperMeasurements {
   const result: ShopperMeasurements = {};
@@ -285,7 +303,7 @@ export function buildSizeConsistencyHighlights(analysis: SizeConsistencyAnalysis
 }
 
 /** Phrasings the cart-tool resolver understands, so the shopper can act on the advice directly. */
-function buildChangeCommands(analysis: SizeConsistencyAnalysis, lang: Lang) {
+export function buildChangeCommands(analysis: SizeConsistencyAnalysis, lang: Lang) {
   return analysis.lines
     .filter((line) => line.recommendedSize && line.fit !== "ok" && line.fit !== "unknown")
     .slice(0, 2)

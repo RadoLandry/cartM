@@ -766,6 +766,44 @@ export async function findSimilarProducts(
   `;
 }
 
+export interface InStockVariantOption {
+  shopifyVariantId: string;
+  title: string;
+  imageUrl: string | null;
+  price: number | null;
+}
+
+// In-stock variants per product, so callers can pick a suitable size/weight instead of the highest-stock one.
+export async function listInStockVariantsByProduct(
+  shop: string,
+  shopifyProductIds: string[],
+): Promise<Map<string, InStockVariantOption[]>> {
+  const result = new Map<string, InStockVariantOption[]>();
+  if (shopifyProductIds.length === 0) return result;
+
+  const rows = await db.product.findMany({
+    where: { shop, shopifyProductId: { in: Array.from(new Set(shopifyProductIds)) } },
+    select: {
+      shopifyProductId: true,
+      variants: {
+        where: { inventoryQuantity: { gt: 0 } },
+        orderBy: { title: "asc" },
+        select: { shopifyVariantId: true, title: true, imageUrl: true, price: true },
+      },
+    },
+  });
+
+  for (const row of rows) {
+    result.set(row.shopifyProductId, row.variants.map((variant) => ({
+      shopifyVariantId: variant.shopifyVariantId,
+      title: variant.title,
+      imageUrl: variant.imageUrl,
+      price: variant.price === null || variant.price === undefined ? null : Number(variant.price),
+    })));
+  }
+  return result;
+}
+
 /**
  * Apply a merchant override to a product's taxonomy classification.
  * Sets isManuallyClassified = true to prevent future automated overwrites.

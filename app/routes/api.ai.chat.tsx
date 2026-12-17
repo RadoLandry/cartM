@@ -27,21 +27,37 @@ import {
   setProductComparisonContextResult,
 } from "../lib/ai/storefront-chat";
 import { buildStorefrontChatSystemPrompt } from "../lib/ai/prompts";
-import { buildUngroundedProductFallback, findUngroundedProductMentions } from "../lib/ai/product-grounding";
+import { buildUngroundedProductFallback, findUngroundedProductMentions, isProductTitleMentioned } from "../lib/ai/product-grounding";
 import {
   CHAT_INTL_LOCALES,
   CHAT_LOCALE_NAMES,
   detectLocaleSignal,
   detectMessageLocale,
+  detectRequestedProductKind,
+  buildProductKindSearchQuery,
+  findShowFollowUpKinds,
+  isGearFollowUpReply,
+  productKindByKey,
+  findPendingProductRequest,
   isColorQuestion,
   isCartAnalysisIntent,
   isGeneralShopIntent,
+  isProductSearchIntent,
   isRuleEngineIntent,
   isShopOverviewIntent,
+  productMatchesKind,
   toCopyLang,
 } from "../lib/ai/chat-intent";
 import { formatProductColorContext, pickSiblingVariant } from "../lib/ai/color-context";
-import { providesShopperMeasurements } from "../lib/ai/size-consistency";
+import {
+  analyzeApparelSizes,
+  buildChangeCommands,
+  buildSizeConsistencyHighlights,
+  extractShopperClothingSize,
+  extractShopperMeasurements,
+  providesShopperMeasurements,
+  variantTitleHasSize,
+} from "../lib/ai/size-consistency";
 import { getPrimaryModel, isAIAvailable } from "../lib/ai/providers";
 import {
   buildBudgetOptimizationSelectionActionProposal,
@@ -61,9 +77,10 @@ import {
   assertAllowedStorefrontOrigin,
   verifyStorefrontChatToken,
 } from "../lib/shopify/app-proxy";
-import { findSimilarProducts, getCustomerProfile, listCatalogOverviewProducts, listProductColorContexts } from "../lib/db/queries";
+import { findSimilarProducts, getCustomerProfile, listCatalogOverviewProducts, listInStockVariantsByProduct, listProductColorContexts } from "../lib/db/queries";
 import { resolveCustomerProfile, buildProfileKey } from "../lib/cart-intelligence/customer-profile";
 import { generateEmbedding } from "../lib/knowledge-graph/embeddings";
+import { analyzeKitGaps, buildStarterKit, detectStarterDiscipline, extractShopperWeightKg, isChildProduct, isChildShopper, parseOunces, pickGloveVariant, targetGloveOunces } from "../lib/ai/starter-kit";
 
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "POST, OPTIONS",
@@ -114,8 +131,9 @@ function buildCartMutationIntroText(action: CartToolAction | null, latestMessage
       : "I prepared the requested cart change. Confirm below to apply it.");
 }
 
-function buildCartClarificationText(clarification: CartToolClarification, latestMessage: string) {
-  const isFrench = /\b(taille|remplace|mets|passe|pantalon|quantit[eé])\b/i.test(latestMessage);
+function buildCartClarificationText(clarification: CartToolClarification, conversationText: string) {
+  const isFrench = /\b(taille|remplace|mets|passe|pantalon|quantit[eé])\b/i.test(conversationText)
+    || detectMessageLocale(conversationText) === "fr";
   const product = clarification.productTitle || (isFrench ? "cet article" : "this item");
   const size = clarification.requestedSize?.toUpperCase();
   switch (clarification.code) {
@@ -125,8 +143,8 @@ function buildCartClarificationText(clarification: CartToolClarification, latest
         : "Which size would you like for this item? Your cart is unchanged.";
     case "TARGET_REQUIRED":
       return isFrench
-        ? `Je ne peux pas identifier une seule ligne du panier pour ce changement en taille ${size}. Précisez le nom complet et la taille actuelle de l'article. Votre panier reste inchangé.`
-        : `I cannot identify a single cart line for the change to size ${size}. Please specify the full product name and current size. Your cart is unchanged.`;
+        ? `Je ne peux pas identifier une seule ligne du panier pour ce changement${size ? ` en taille ${size}` : ""}. Précisez le nom complet et la taille actuelle de l'article. Votre panier reste inchangé.`
+        : `I cannot identify a single cart line for the change${size ? ` to size ${size}` : ""}. Please specify the full product name and current size. Your cart is unchanged.`;
     case "MIXED_CHANGES":
       return isFrench
         ? `Souhaitez-vous changer la taille de ${product} en conservant sa quantité, ou modifier aussi la quantité ? Votre panier reste inchangé.`
@@ -198,9 +216,214 @@ function isLikelyAlreadyInCart(
   });
 }
 
-async function retrieveCatalogContextForChat(input: StorefrontChatRequest, presetCandidates?: CatalogProduct[]) {
+const APPAREL_PRODUCT_KINDS = new Set(["shorts", "pants", "tops", "rashguard", "gi"]);
+const KIDS_REQUEST_RE = /\b(?:enfants?|kids?|junior|juniors|children|child)\b/i;
+
+type PendingGloveRequest = NonNullable<ReturnType<typeof findPendingProductRequest>>;
+
+// The shopper asked for gloves, then answered the assistant's sizing question with height/weight.
+function findPendingGloveRequest(messages: StorefrontChatRequest["messages"]): PendingGloveRequest | null {
+  const latest = messages[messages.length - 1]?.content ?? "";
+  if (!providesShopperMeasurements(latest)) return null;
+  const pending = findPendingProductRequest(messages);
+  return pending?.kind.key === "gloves" ? pending : null;
+}
+
+const MAX_PRODUCT_SUGGESTIONS = 10;
+const GLOVES_KIND = detectRequestedProductKind("gants")!;
+
+// Gloves for an adult: each glove product is pointed at the in-stock variant closest to the ounce weight
+// matching the shopper's body weight (12 oz by default); gloves only sold in children's weights are dropped.
+// Other products pass through unchanged.
+async function adaptGlovesForAdult(input: StorefrontChatRequest, products: CatalogProduct[], userTexts: string[]) {
+  const weightKg = extractShopperWeightKg(userTexts);
+  const targetOz = targetGloveOunces(weightKg);
+  const isGlove = (product: CatalogProduct) => productMatchesKind(GLOVES_KIND, [product.title, product.productType ?? "", ...product.categoryTags].join(" "));
+  const variantsByProduct = await listInStockVariantsByProduct(input.shop, products.filter(isGlove).map((product) => product.shopifyProductId));
+
+  const sizeNotes = new Map<string, string>();
+  const candidates: CatalogProduct[] = [];
+  for (const product of products) {
+    if (!isGlove(product)) {
+      candidates.push(product);
+      continue;
+    }
+    const variants = variantsByProduct.get(product.shopifyProductId) ?? [];
+    const ounces = variants.map((variant) => parseOunces(variant.title)).filter((oz): oz is number => oz !== null);
+    if (ounces.length > 0 && ounces.every((oz) => oz < 10)) continue;
+
+    const variant = pickGloveVariant(variants, targetOz);
+    if (!variant) {
+      candidates.push(product);
+      continue;
+    }
+    sizeNotes.set(
+      product.shopifyProductId,
+      `Suggested variant ${variant.title} (closest in-stock to ${targetOz} oz); other in-stock variants: ${variants.map((option) => option.title).join(", ")}`,
+    );
+    candidates.push({
+      ...product,
+      shopifyVariantId: variant.shopifyVariantId,
+      variantTitle: variant.title,
+      variantImageUrl: variant.imageUrl ?? product.variantImageUrl,
+      price: variant.price ?? product.price ?? null,
+    });
+  }
+
+  const gloveSummary = `Recommended adult glove weight: ${targetOz} oz${weightKg ? ` for ${weightKg} kg` : " (default for an adult; ask for body weight to refine)"}. Each glove product below is already set to the in-stock variant closest to it; never recommend 8 oz gloves to an adult.`;
+  return { candidates, sizeNotes, gloveSummary, hadGloves: products.some(isGlove) };
+}
+
+async function searchAdultGloves(input: StorefrontChatRequest, products: CatalogProduct[], userTexts: string[]) {
+  const adapted = await adaptGlovesForAdult(input, products, userTexts);
+  return {
+    candidates: adapted.candidates,
+    sizeNotes: adapted.sizeNotes,
+    summaryLine: adapted.candidates.length > 0
+      ? adapted.gloveSummary
+      : "No catalog gloves in an adult weight (10 oz or more) are in stock. Say so honestly instead of recommending children's gloves.",
+  };
+}
+
+// Gloves for a shopper whose body weight is now known: the product already suggested comes first.
+async function searchGlovesForShopper(
+  input: StorefrontChatRequest,
+  pending: PendingGloveRequest,
+  userTexts: string[],
+  excludeProductIds: string[],
+) {
+  const search = await searchRequestedProducts(input, pending.request, userTexts, excludeProductIds);
+  const weightKg = extractShopperWeightKg(userTexts);
+  const previousReply = normalizeCatalogText(pending.assistantReply);
+  const candidates = [...search.candidates].sort((left, right) => (
+    Number(previousReply.includes(normalizeCatalogText(right.title))) - Number(previousReply.includes(normalizeCatalogText(left.title)))
+  ));
+
+  return {
+    candidates,
+    sizeNotes: search.sizeNotes,
+    summaryLine: `The shopper just answered your sizing question (${weightKg ? `${weightKg} kg` : "weight unknown"}) after asking for gloves to match their cart. ${search.summaryLine ?? ""}`.trim(),
+  };
+}
+
+// Catalog lookup for "do you have shorts in my size?": products of the requested type, with the
+// shopper's stated clothing size checked against in-stock variants so the answer is grounded.
+async function searchRequestedProducts(
+  input: StorefrontChatRequest,
+  latestMessage: string,
+  userTexts: string[],
+  excludeProductIds: string[],
+  kindOverride?: ReturnType<typeof detectRequestedProductKind>,
+  maxResults = MAX_PRODUCT_SUGGESTIONS,
+) {
+  const kind = kindOverride ?? detectRequestedProductKind(latestMessage);
+  const embedding = await generateEmbedding(kind ? buildProductKindSearchQuery(kind, latestMessage) : latestMessage);
+  const found = await findSimilarProducts(input.shop, embedding, kind ? 80 : 24, excludeProductIds);
+  const wantsKids = KIDS_REQUEST_RE.test(userTexts.join(" "));
+  const matching = found
+    .filter((product) => !kind
+      || productMatchesKind(kind, [product.title, product.productType ?? "", ...product.categoryTags].join(" ")))
+    .filter((product) => wantsKids || !isChildProduct(product))
+    .sort((left, right) => Number(Boolean(right.shopifyVariantId)) - Number(Boolean(left.shopifyVariantId)))
+    .slice(0, maxResults);
+
+  const sizeNotes = new Map<string, string>();
+  if (matching.length === 0) {
+    return {
+      candidates: [] as CatalogProduct[],
+      sizeNotes,
+      summaryLine: "No catalog product of the requested type was found. Say so honestly and offer related categories instead of inventing products.",
+    };
+  }
+
+  if (kind?.key === "gloves" && !wantsKids) {
+    return searchAdultGloves(input, matching, userTexts);
+  }
+
+  const shopperSize = kind && APPAREL_PRODUCT_KINDS.has(kind.key) ? extractShopperClothingSize(input.messages) : undefined;
+  if (!shopperSize) {
+    return { candidates: matching, sizeNotes, summaryLine: undefined };
+  }
+
+  const variantsByProduct = await listInStockVariantsByProduct(input.shop, matching.map((product) => product.shopifyProductId));
+  const resolved = matching.map((product): { product: CatalogProduct; available: boolean } => {
+    const inStock = variantsByProduct.get(product.shopifyProductId) ?? [];
+    const variant = inStock.find((option) => variantTitleHasSize(option.title, shopperSize));
+    if (variant) {
+      sizeNotes.set(product.shopifyProductId, `Size ${shopperSize}: IN STOCK (variant ${variant.title})`);
+      return {
+        available: true,
+        product: {
+          ...product,
+          shopifyVariantId: variant.shopifyVariantId,
+          variantTitle: variant.title,
+          variantImageUrl: variant.imageUrl ?? product.variantImageUrl,
+          price: variant.price ?? product.price ?? null,
+        },
+      };
+    }
+    sizeNotes.set(
+      product.shopifyProductId,
+      `Size ${shopperSize}: NOT available${inStock.length > 0 ? `; in-stock variants: ${inStock.map((option) => option.title).join(", ")}` : "; no variant in stock"}`,
+    );
+    return { available: false, product: { ...product, shopifyVariantId: null } };
+  });
+  resolved.sort((a, b) => Number(b.available) - Number(a.available));
+
+  return {
+    candidates: resolved.map((entry) => entry.product),
+    sizeNotes,
+    summaryLine: `The shopper stated clothing size ${shopperSize}. Report availability in that size for each product below; only products marked IN STOCK can be added to the cart.`,
+  };
+}
+
+function buildProductSuggestionIntro(conversationText: string, count: number) {
+  const french = detectMessageLocale(conversationText) === "fr";
+  if (french) {
+    return count > 1
+      ? `Voici ${count} produits de la boutique qui correspondent à votre demande. Consultez les photos ci-dessous, puis ajoutez celui qui vous convient au panier.`
+      : "Voici un produit de la boutique qui correspond à votre demande. Consultez la photo ci-dessous, puis ajoutez-le au panier si vous le souhaitez.";
+  }
+  return count > 1
+    ? `Here are ${count} products from the shop that match your request. Check the photos below, then add the one you like to your cart.`
+    : "Here is a product from the shop that matches your request. Check the photo below, then add it to your cart if you like.";
+}
+
+// The shopper answered "what is your size/weight?" after the assistant named gear to look for: answer
+// about that gear first (glove weight when gloves are involved), then flag cart apparel sizes that
+// do not fit the same measurements.
+function buildSizingFollowUpGuidance(input: StorefrontChatRequest) {
+  const lang = toCopyLang(detectMessageLocale(input.messages.filter((message) => message.role === "user").map((message) => message.content).join(" ")));
+  const analysis = analyzeApparelSizes(input.cart.items, extractShopperMeasurements(input.messages));
+  const lines = [
+    "The shopper's last message (height/weight) answers your earlier sizing question about the gear they are looking for. Do not treat it as a cart review and never ask again for height or weight.",
+    "Lead with the recommendation for that gear: for gloves the ounce weight with the body-weight reasoning; name the exact titles of the catalog products provided (with the in-stock variant suggested) and say their add-to-cart cards are shown below. Give your verdict first, then at most two short reasons.",
+  ];
+  if (analysis && analysis.issueCount > 0) {
+    const issues = analysis.lines.filter((line) => line.fit !== "ok" && line.fit !== "unknown");
+    const commands = buildChangeCommands(analysis, lang);
+    lines.push(
+      `After that advice, add ONE short separate note about the cart sizing, because their measurements (${analysis.measurements.heightCm ?? "?"} cm, ${analysis.measurements.weightKg ?? "?"} kg) do not match: ${buildSizeConsistencyHighlights({ ...analysis, lines: issues }, lang).join(" ")}`,
+      commands.length > 0 ? `Tell them they can fix it by saying for example ${commands.join(" or ")}, and that it is an estimate from a generic size chart (check the brand's size guide). Do not claim the cart was changed.` : "",
+    );
+  }
+  return lines.filter(Boolean);
+}
+
+async function retrieveCatalogContextForChat(
+  input: StorefrontChatRequest,
+  presetInput?: CatalogProduct[],
+  // Gear types the answer must show products for (follow-up replies, missing essentials).
+  forcedKinds?: NonNullable<ReturnType<typeof productKindByKey>>[] | null,
+) {
   const latestMessage = input.messages[input.messages.length - 1]?.content ?? "";
-  if (!latestMessage.trim() || !isAIAvailable()) {
+  const aiAvailable = isAIAvailable();
+  const showKinds = forcedKinds && forcedKinds.length > 0 ? forcedKinds : null;
+  const presetCandidates = showKinds ? undefined : presetInput;
+  const pendingGloves = presetCandidates ? null : findPendingGloveRequest(input.messages);
+  const isProductRequest = isProductSearchIntent(latestMessage) || Boolean(pendingGloves) || Boolean(showKinds);
+  // Without the AI provider only the knowledge-graph recommendations can serve a product request.
+  if (!latestMessage.trim() || (!aiAvailable && !isProductRequest && !presetCandidates)) {
     return undefined;
   }
 
@@ -211,10 +434,72 @@ async function retrieveCatalogContextForChat(input: StorefrontChatRequest, prese
 
   try {
     let candidates: CatalogProduct[];
-    if (presetCandidates) {
-      candidates = presetCandidates;
+    let starterKitLines: string[] | undefined;
+    let sizeNotes = new Map<string, string>();
+    let searchSummaryLine: string | undefined;
+    const userTexts = input.messages.filter((message) => message.role === "user").map((message) => message.content);
+    const starterDiscipline = aiAvailable && !presetCandidates && !showKinds && isGeneralShopIntent(latestMessage) && !isShopOverviewIntent(latestMessage)
+      && !isChildShopper(userTexts)
+      ? detectStarterDiscipline(userTexts)
+      : null;
+    const starterKit = starterDiscipline
+      ? await buildStarterKit({
+          shop: input.shop,
+          discipline: starterDiscipline,
+          lang: toCopyLang(detectMessageLocale(latestMessage)),
+          weightKg: extractShopperWeightKg(userTexts),
+          excludeProductIds: cartProductIds,
+          isCartProduct: (product) => isLikelyAlreadyInCart(product, input.cart.items),
+        }).catch(() => undefined)
+      : undefined;
+    if (!aiAvailable && !presetCandidates) {
+      candidates = [];
+    } else if (starterKit) {
+      const kitFormatLocale = CHAT_INTL_LOCALES[detectMessageLocale(latestMessage)];
+      candidates = starterKit.items.flatMap((item) => (item.product ? [item.product] : []));
+      starterKitLines = starterKit.items.map((item) => (
+        item.product
+          ? `${item.label}: ${formatCatalogContextProduct(item.product, input.cart.currencyCode, kitFormatLocale)}${item.product.variantTitle ? ` | Suggested size/variant: ${item.product.variantTitle}` : ""}`
+          : `${item.label}: NO suitable in-stock product found in the catalog`
+      ));
+      if (starterKit.targetOunces) {
+        starterKitLines.push(`Recommended glove weight for this shopper: ${starterKit.targetOunces} oz${extractShopperWeightKg(userTexts) ? "" : " (default for an adult beginner; adjust with body weight)"}`);
+      }
+    } else if (presetCandidates) {
+      const adapted = await adaptGlovesForAdult(input, presetCandidates, userTexts);
+      candidates = adapted.candidates;
+      sizeNotes = adapted.sizeNotes;
+      searchSummaryLine = adapted.hadGloves ? adapted.gloveSummary : undefined;
+    } else if (pendingGloves) {
+      const search = await searchGlovesForShopper(input, pendingGloves, userTexts, cartProductIds);
+      candidates = search.candidates;
+      sizeNotes = search.sizeNotes;
+      searchSummaryLine = search.summaryLine;
+    } else if (showKinds) {
+      // The result cap is shared out between the types, the highest-priority ones getting the extra slots.
+      const baseCount = Math.floor(MAX_PRODUCT_SUGGESTIONS / showKinds.length);
+      const extraSlots = MAX_PRODUCT_SUGGESTIONS % showKinds.length;
+      const searches = await Promise.all(showKinds.map((kind, index) => (
+        searchRequestedProducts(input, userTexts.join(" "), userTexts, cartProductIds, kind, Math.max(1, baseCount + (index < extraSlots ? 1 : 0)))
+      )));
+      candidates = searches.flatMap((search) => search.candidates)
+        .filter((product, index, all) => all.findIndex((other) => other.shopifyProductId === product.shopifyProductId) === index);
+      for (const search of searches) {
+        search.sizeNotes.forEach((note, productId) => sizeNotes.set(productId, note));
+      }
+      const missingKinds = showKinds.filter((_, index) => searches[index]!.candidates.length === 0).map((kind) => kind.key);
+      searchSummaryLine = [
+        "Catalog products for the gear types in question are listed below, grouped by type. Present them briefly, type by type, and say the add-to-cart cards are shown below; do not hold them back behind a question.",
+        ...(missingKinds.length > 0 ? [`No in-stock catalog product was found for: ${missingKinds.join(", ")}; say so honestly for those only.`] : []),
+        ...searches.filter((search) => search.candidates.length > 0).map((search) => search.summaryLine ?? ""),
+      ].filter(Boolean).join(" ");
     } else if (isShopOverviewIntent(latestMessage)) {
       candidates = await listCatalogOverviewProducts(input.shop);
+    } else if (isProductSearchIntent(latestMessage)) {
+      const search = await searchRequestedProducts(input, latestMessage, userTexts, cartProductIds);
+      candidates = search.candidates;
+      sizeNotes = search.sizeNotes;
+      searchSummaryLine = search.summaryLine;
     } else {
       const searchText = isGeneralShopIntent(latestMessage)
         ? latestMessage
@@ -231,9 +516,23 @@ async function retrieveCatalogContextForChat(input: StorefrontChatRequest, prese
         return true;
       });
     }
-    const similarProducts = candidates
+    let similarProducts = candidates
       .filter((product) => !isLikelyAlreadyInCart(product, input.cart.items))
-      .slice(0, 6);
+      .slice(0, isProductRequest || presetCandidates ? MAX_PRODUCT_SUGGESTIONS : 6);
+    // A product request must always end with purchasable suggestions: when the search found none,
+    // fall back to the knowledge-graph complements of the cart, restricted to the requested type.
+    if (isProductRequest && !similarProducts.some((product) => product.shopifyVariantId)) {
+      const requestedKinds = showKinds ?? [detectRequestedProductKind(pendingGloves?.request ?? latestMessage)].filter((kind) => kind !== null);
+      const graphProducts = (await listCartComplementProducts(input).catch(() => []))
+        .filter((product) => product.shopifyVariantId
+          && (requestedKinds.length === 0
+            || requestedKinds.some((kind) => productMatchesKind(kind, [product.title, product.productType ?? "", ...product.categoryTags].join(" ")))));
+      if (graphProducts.length > 0) {
+        similarProducts = graphProducts;
+        searchSummaryLine = undefined;
+        sizeNotes = new Map();
+      }
+    }
     rememberCatalogActionCandidates({
       shop: input.shop,
       sessionKey: input.sessionKey,
@@ -249,10 +548,21 @@ async function retrieveCatalogContextForChat(input: StorefrontChatRequest, prese
         })),
     });
     const formatLocale = CHAT_INTL_LOCALES[detectMessageLocale(latestMessage)];
-    return similarProducts.length > 0
+    if (starterKit && starterKitLines) {
+      return { lines: starterKitLines, products: similarProducts, starterKit: true as const };
+    }
+    return similarProducts.length > 0 || searchSummaryLine
       ? {
-          lines: similarProducts.map((product) => formatCatalogContextProduct(product, input.cart.currencyCode, formatLocale)),
+          lines: [
+            ...(searchSummaryLine ? [searchSummaryLine] : []),
+            ...similarProducts.map((product) => {
+              const note = sizeNotes.get(product.shopifyProductId);
+              const line = formatCatalogContextProduct(product, input.cart.currencyCode, formatLocale);
+              return note ? `${line} | ${note}` : line;
+            }),
+          ],
           products: similarProducts,
+          starterKit: false as const,
         }
       : undefined;
   } catch {
@@ -640,9 +950,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const aiEnabled = isAIAvailable();
   const latestRawMessage = parsed.data.messages[parsed.data.messages.length - 1]?.content ?? "";
   const latestMessage = latestRawMessage.toLowerCase();
-  const isConfirmationReply = /^(?:oui|non|yes|no|ok|okay|confirme|je confirme|confirm|annule|cancel|applique|apply)[.!\s]*$/i.test(latestRawMessage.trim());
   const conversationLanguageText = parsed.data.messages.filter((message) => message.role === "user")
     .map((message) => message.content).join(" ");
+  const shopperTexts = parsed.data.messages.filter((message) => message.role === "user").map((message) => message.content);
+  const cartTitles = parsed.data.cart.items.map((item) => item.productTitle ?? "");
+  const analysisLang = toCopyLang(detectMessageLocale(conversationLanguageText));
+  const isGearReply = isGearFollowUpReply(parsed.data.messages);
+  // The essentials list comes from the shopper's discipline, so it stays complete over the whole
+  // exchange ("what is missing?" then "beginner" / "show me" / "oui") instead of whatever the last text named.
+  const continuesCartAnalysis = isGearReply
+    && parsed.data.messages.slice(0, -1).some((message) => message.role === "user" && isCartAnalysisIntent(message.content));
+  const kitGaps = parsed.data.cart.items.length > 0 && (isCartAnalysisIntent(latestRawMessage) || continuesCartAnalysis)
+    ? analyzeKitGaps(cartTitles, shopperTexts, analysisLang)
+    : null;
+  const kitKinds = kitGaps
+    ? kitGaps.missing.flatMap((key) => productKindByKey(key) ?? [])
+    : [];
+  const showFollowUpKinds = isGearReply
+    ? (continuesCartAnalysis && kitKinds.length > 0 ? kitKinds : findShowFollowUpKinds(parsed.data.messages, cartTitles))
+    : null;
+  // "oui" to an offer to show gear is not a cart confirmation; it continues the product search.
+  const isConfirmationReply = !showFollowUpKinds
+    && /^(?:oui|non|yes|no|ok|okay|confirme|je confirme|confirm|annule|cancel|applique|apply)[.!\s]*$/i.test(latestRawMessage.trim());
   const confirmationReply = /\b(oui|non|confirme|annule|applique|taille|remplace|pantalon|quantit[eé])\b/i.test(conversationLanguageText)
     ? "Aucune modification du panier n'est confirmee par ce message. Utilisez Appliquer ou Ignorer sur la carte de modification souhaitee ; si elle est annulee ou expiree, demandez une nouvelle proposition."
     : "This message does not confirm a cart change. Use Apply or Ignore on the intended action card; if it was declined or expired, request a new proposal.";
@@ -656,32 +985,62 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     && !isBudgetRequest && !isConfirmationReply && !hasCompatibleActionProposals
     && !hasDirectCartMutationProposal && !cartClarification
     && !providesShopperMeasurements(latestMessage) && !isRuleEngineIntent(latestMessage)
-    ? await buildCartAnalysisContext(parsed.data, toCopyLang(detectMessageLocale(latestRawMessage)))
+    ? await buildCartAnalysisContext(parsed.data, analysisLang, 10, kitGaps && kitGaps.missing.length > 0 ? kitGaps : undefined)
     : undefined;
   const replyText = isBudgetRequest ? budgetReplyText : isConfirmationReply ? confirmationReply : hasCompatibleActionProposals
     ? buildCompatibleActionIntro(latestMessage, compatibleActionProposals.length)
     : hasDirectCartMutationProposal
       ? buildCartMutationIntroText(cartActionProposals[0], conversationLanguageText)
       : cartClarification
-        ? buildCartClarificationText(cartClarification, latestMessage)
+        ? buildCartClarificationText(cartClarification, conversationLanguageText)
         : cartAnalysisContext
           ? cartAnalysisContext.fallbackText
           : guidanceReply.text;
   const guidanceBlocks = (isBudgetRequest || isConfirmationReply || hasCompatibleActionProposals || hasDirectCartMutationProposal || cartClarification) ? [] : guidanceReply.guidanceBlocks;
-  const shouldBypassLLM = providesShopperMeasurements(latestMessage) || isRuleEngineIntent(latestMessage);
+  // Measurements only matter to the rule engine when the cart holds apparel it can size-check;
+  // otherwise the LLM answers (acknowledging the level and measurements already given).
+  const pendingGloveRequest = findPendingGloveRequest(parsed.data.messages);
+  const answersSizingQuestion = Boolean(pendingGloveRequest) || (Boolean(showFollowUpKinds) && providesShopperMeasurements(latestMessage));
+  const measurementsHandledByRules = !isProductSearchIntent(latestRawMessage)
+    && !answersSizingQuestion
+    && providesShopperMeasurements(latestMessage)
+    && analyzeApparelSizes(parsed.data.cart.items, extractShopperMeasurements(parsed.data.messages)) !== null;
+  const shouldBypassLLM = measurementsHandledByRules || isRuleEngineIntent(latestMessage);
   const shouldUseLLM = aiEnabled && !isBudgetRequest && !isConfirmationReply && !hasCompatibleActionProposals && !hasDirectCartMutationProposal && !cartClarification && !shouldBypassLLM;
+  const followUpGuidance = [
+    ...(answersSizingQuestion ? buildSizingFollowUpGuidance(parsed.data) : []),
+    ...(continuesCartAnalysis && kitGaps && kitGaps.missing.length > 0
+      ? [`Essential gear still missing for ${kitGaps.disciplineLabel} (authoritative list, by priority): ${kitGaps.missingLabels.join("; ")}. The shopper's reply continues your missing-gear analysis: cover all of them, using the catalog products provided, and never re-suggest a type already in the cart.`]
+      : []),
+  ];
   // Rule-based cart cards would contradict a free-form LLM answer to a general question.
   const visibleGuidanceBlocks = shouldUseLLM && !/^analyse\s+proactive/i.test(latestRawMessage.trim()) ? [] : guidanceBlocks;
   const replyLocaleSignal = detectLocaleSignal(latestRawMessage);
-  const catalogRetrieval = shouldUseLLM
-    ? await retrieveCatalogContextForChat(parsed.data, cartAnalysisContext?.products)
+  const isProductSearch = isProductSearchIntent(latestRawMessage);
+  // Every product request ends with purchasable suggestions (photo + add-to-cart card),
+  // whether or not the LLM text names them.
+  const canSuggestProducts = (isProductSearch || Boolean(pendingGloveRequest) || Boolean(showFollowUpKinds))
+    && !isBudgetRequest && !isConfirmationReply && !hasCompatibleActionProposals
+    && !hasDirectCartMutationProposal && !cartClarification;
+  // Missing-gear analysis shows its in-stock products as cards too.
+  const showAllCards = canSuggestProducts || Boolean(cartAnalysisContext);
+  const catalogRetrieval = shouldUseLLM || showAllCards
+    ? await retrieveCatalogContextForChat(
+        parsed.data,
+        cartAnalysisContext?.products,
+        showFollowUpKinds ?? (cartAnalysisContext && kitGaps && kitGaps.missing.length > 0 ? kitKinds : null),
+      )
     : undefined;
   const catalogContext = catalogRetrieval?.lines;
   const colorRetrieval = shouldUseLLM && isColorQuestion(latestRawMessage)
     ? await retrieveColorContextForChat(parsed.data, catalogRetrieval?.products ?? [])
     : undefined;
-  const shouldProposeCatalogCards = shouldUseLLM
-    && (Boolean(cartAnalysisContext) || isGeneralShopIntent(latestRawMessage) || isCompatibleDiscoveryQuestion(latestRawMessage));
+  const shouldProposeCatalogCards = showAllCards || (shouldUseLLM
+    && (isGeneralShopIntent(latestRawMessage) || isCompatibleDiscoveryQuestion(latestRawMessage)));
+  const purchasableProducts = (catalogRetrieval?.products ?? []).filter((product) => product.shopifyVariantId);
+  const textWithoutLLM = canSuggestProducts && purchasableProducts.length > 0
+    ? buildProductSuggestionIntro(conversationLanguageText, Math.min(purchasableProducts.length, MAX_PRODUCT_SUGGESTIONS))
+    : replyText;
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -704,7 +1063,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               profile: resolvedProfile,
               ...(replyLocaleSignal ? { locale: CHAT_LOCALE_NAMES[replyLocaleSignal] } : {}),
               ...(catalogContext ? { catalogContext } : {}),
+              ...(catalogRetrieval?.starterKit ? { starterKit: true } : {}),
               ...(cartAnalysisContext ? { cartAuditContext: cartAnalysisContext.promptLines } : {}),
+              ...(followUpGuidance.length > 0 ? { followUpGuidance } : {}),
               ...(colorRetrieval ? { colorContext: colorRetrieval.lines } : {}),
             }),
             messages: parsed.data.messages
@@ -727,26 +1088,35 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           ].filter(Boolean);
           streamedText = findUngroundedProductMentions(llmText, knownTitles).length > 0
             ? buildUngroundedProductFallback({
-                lang: detectMessageLocale(latestRawMessage) === "fr" ? "fr" : "en",
+                lang: (replyLocaleSignal ?? detectMessageLocale(conversationLanguageText)) === "fr" ? "fr" : "en",
                 products: catalogProducts.slice(0, 4),
                 currencyCode: parsed.data.cart.currencyCode,
               })
             : llmText;
           emit({ type: "text-delta", text: streamedText });
         } catch {
-          streamedText = replyText;
-          emit({ type: "text-delta", text: replyText });
+          streamedText = textWithoutLLM;
+          emit({ type: "text-delta", text: textWithoutLLM });
         }
       } else {
-        emit({ type: "text-delta", text: replyText });
+        streamedText = textWithoutLLM;
+        emit({ type: "text-delta", text: textWithoutLLM });
       }
 
 
-      // Cards only for the catalog products the LLM actually named in its answer.
+      // Cards for the catalog products the LLM named in its answer. For general shop
+      // questions the LLM describes gear types without naming products, so the top
+      // retrieved products are shown as cards instead. Product requests always get cards,
+      // the products named in the text first.
+      const mentionedProducts = purchasableProducts.filter((product) => isProductTitleMentioned(streamedText, product.title));
+      const cardProducts = showAllCards
+        ? [...mentionedProducts, ...purchasableProducts.filter((product) => !mentionedProducts.includes(product))]
+        : mentionedProducts.length > 0 || (!isGeneralShopIntent(latestRawMessage) && !isProductSearch)
+          ? mentionedProducts
+          : purchasableProducts;
       const catalogCardEvents = shouldProposeCatalogCards
-        ? (catalogRetrieval?.products ?? [])
-          .filter((product) => product.shopifyVariantId && streamedText.toLowerCase().includes(product.title.toLowerCase()))
-          .slice(0, 4)
+        ? cardProducts
+          .slice(0, showAllCards ? MAX_PRODUCT_SUGGESTIONS : 4)
           .map((product) => ({
             type: "tool-action-proposed" as const,
             action: buildCompatibleAddToCartAction(

@@ -18,6 +18,7 @@ import {
   buildGeneralShopReply,
   detectMessageLocale,
   isGeneralShopIntent,
+  isProductSearchIntent,
   toCopyLang,
   type ChatLocale,
 } from "./chat-intent";
@@ -41,6 +42,7 @@ import {
 import db from "../../db.server";
 import { AI_BEHAVIOR_DEFAULTS, resolveBehaviorPolicyConflict, type AIBehaviorDraftPayload } from "./behavior-config";
 import { detectKitCompleteness } from "../cart-intelligence/kit-detection";
+import type { KitGapAnalysis } from "./starter-kit";
 import {
   GEAR_ROLE_SEARCH_TERMS,
   auditCart,
@@ -667,6 +669,13 @@ function isExplicitSizeRequest(message: string) {
   return providesShopperMeasurements(message) || /(\b(?:size|sizes|sizing|fit)\b|taille|pointure)/i.test(message);
 }
 
+// a bare size answer ("taille M") to a recommendation request must keep the recommendation cards
+function isSizeFollowUpToRecommendation(messages: StorefrontChatRequest["messages"], latestMessage: string) {
+  if (!isExplicitSizeRequest(latestMessage) || latestMessage.trim().length > 40) return false;
+  const previousUser = messages.slice(0, -1).filter((message) => message.role === "user").pop();
+  return Boolean(previousUser && isExplicitRecommendationRequest(previousUser.content));
+}
+
 function isProactiveAnalysisPrompt(message: string) {
   return /^analyse\s+proactive/i.test(message);
 }
@@ -1280,6 +1289,16 @@ export async function buildStorefrontChatReply(
     }, features);
   }
 
+  // A catalog lookup ("do you have shorts in my size?") is not a question about a cart item.
+  if (!proactive && isProductSearchIntent(rawMessage)) {
+    return buildFeatureAwareReply({
+      text: lang === "fr"
+        ? "Je n'arrive pas à consulter le catalogue pour le moment. Réessayez dans un instant, ou précisez le type d'article, la taille et la discipline pour que je cherche à nouveau."
+        : "I cannot reach the catalog right now. Please try again in a moment, or tell me the item type, size and discipline so I can search again.",
+      guidanceBlocks: [],
+    }, features);
+  }
+
   if (input.cart.items.length === 0) {
     return buildFeatureAwareReply({
       text: lang === "fr"
@@ -1352,7 +1371,7 @@ export async function buildStorefrontChatReply(
       }),
       guidanceBlocks: [
         ...(sizeRequested ? [sizeGuidanceBlock] : []),
-        ...(isExplicitRecommendationRequest(latestMessage) ? [recommendationBlock] : []),
+        ...(isExplicitRecommendationRequest(latestMessage) || isSizeFollowUpToRecommendation(input.messages, latestMessage) ? [recommendationBlock] : []),
       ],
     }, features);
   }
@@ -2330,7 +2349,9 @@ export interface CartAnalysisContext {
 export async function buildCartAnalysisContext(
   input: StorefrontChatRequest,
   lang: "fr" | "en",
-  limit = 6,
+  limit = 10,
+  // Essential gear still missing for the shopper's discipline; the caller then searches products per type.
+  kit?: Pick<KitGapAnalysis, "disciplineLabel" | "missingLabels">,
 ): Promise<CartAnalysisContext> {
   const resolved = await resolveCartLines(input).catch(() => [] as ResolvedCartLine[]);
   const matched = resolved.filter((line): line is ResolvedCartLine & { productRow: NonNullable<ResolvedCartLine["productRow"]> } => Boolean(line.productRow));
@@ -2345,6 +2366,23 @@ export async function buildCartAnalysisContext(
       role: detectGearRole(haystack),
     };
   }));
+
+  if (kit && kit.missingLabels.length > 0) {
+    const missing = kit.missingLabels.join(lang === "fr" ? " ; " : "; ");
+    const findingsText = audit.findings.length > 0 ? `${buildCartAuditFallbackText({ ...audit, missingRoles: [] }, [], lang)} ` : "";
+    return {
+      promptLines: [
+        ...formatCartAuditForPrompt(audit, lang, { omitMissing: true }),
+        lang === "fr"
+          ? `Équipement de base qui manque pour ${kit.disciplineLabel} (liste autoritaire, par priorité) : ${missing}. Citez-les TOUS dans cet ordre, sans en retirer ni en ajouter ; ne re-proposez jamais un type déjà présent dans le panier.`
+          : `Essential gear still missing for ${kit.disciplineLabel} (authoritative list, by priority): ${missing}. Mention ALL of them in this order, without removing or adding any; never re-suggest a type already in the cart.`,
+      ],
+      products: [],
+      fallbackText: lang === "fr"
+        ? `${findingsText}Pour ${kit.disciplineLabel}, il vous manque : ${missing}. Voici les produits correspondants de la boutique.`
+        : `${findingsText}For ${kit.disciplineLabel}, you are missing: ${missing}. Here are the matching products from the shop.`,
+    };
+  }
 
   const products = await findProductsForMissingRoles(input, matched, audit.missingRoles, limit).catch(() => []);
   const priceLocale = lang === "fr" ? "fr-FR" : "en-US";

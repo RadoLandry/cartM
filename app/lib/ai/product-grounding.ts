@@ -57,6 +57,27 @@ export function findUngroundedProductMentions(text: string, knownTitles: string[
   return mentions;
 }
 
+function collapseForMatching(value: string) {
+  return normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Tolerates case, accents, dash/punctuation and markdown differences between the catalog title
+// and how the LLM wrote it; a single line must still cover nearly all of the title's tokens.
+export function isProductTitleMentioned(text: string, title: string) {
+  const collapsedTitle = collapseForMatching(title);
+  if (!collapsedTitle) return false;
+  if (` ${collapseForMatching(text)} `.includes(` ${collapsedTitle} `)) return true;
+
+  const titleTokens = significantTokens(title);
+  if (titleTokens.length < 3) return false;
+
+  return text.split(/\n/).some((line) => {
+    const lineTokens = new Set(significantTokens(line));
+    const covered = titleTokens.filter((token) => lineTokens.has(token)).length;
+    return covered / titleTokens.length >= 0.85;
+  });
+}
+
 export interface GroundedFallbackProduct {
   title: string;
   price?: number | null;

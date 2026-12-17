@@ -9,11 +9,30 @@ import {
   analyzeApparelSizes,
   buildSizeConsistencyAnswer,
   extractMeasurementsFromText,
+  extractShopperClothingSize,
   extractShopperMeasurements,
   providesShopperMeasurements,
+  variantTitleHasSize,
 } from "../../../app/lib/ai/size-consistency";
 import { resolveCartToolActionProposal } from "../../../app/lib/ai/tools";
 import { makeStorefrontChatRequest } from "../../helpers/storefront-chat-fixtures";
+
+describe("shopper clothing size", () => {
+  it.each([
+    ["niveau intermediaire, taille M, 1m70", "M"],
+    ["I wear size xl", "XL"],
+    ["je fais du s", "S"],
+    ["je m'entraine en l'air", undefined],
+    ["1m70 et 65kg", undefined],
+  ])("extracts a size from %s", (text, size) => {
+    expect(extractShopperClothingSize([{ role: "user", content: text }])).toBe(size);
+  });
+
+  it("matches a size against a variant title", () => {
+    expect(variantTitleHasSize("M / Noir", "M")).toBe(true);
+    expect(variantTitleHasSize("L", "M")).toBe(false);
+  });
+});
 
 const CART = [
   { productTitle: "T-shirt Dry-Tech pour Hommes Venum Tempest - Noir/Gris", variantTitle: "L" },
