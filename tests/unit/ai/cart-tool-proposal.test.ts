@@ -224,6 +224,41 @@ describe("cart tool proposal inference", () => {
   });
 
   it.each([
+    "modifie la taille du bande à 2,5m",
+    "mets les bandes en taille 2.5 m",
+  ])("selects a decimal metre size without splitting it on the comma: %s", async (content) => {
+    vi.mocked(db.product.findFirst).mockResolvedValueOnce({
+      variants: [
+        { shopifyVariantId: "gid://shopify/ProductVariant/601", title: "2,5 m / Noir/Gris", inventoryQuantity: 4 },
+        { shopifyVariantId: "gid://shopify/ProductVariant/602", title: "4,5 m / Noir/Gris", inventoryQuantity: 9 },
+      ],
+    } as never);
+    const request = makeStorefrontChatRequest({
+      cart: {
+        cartId: "gid://shopify/Cart/123",
+        currencyCode: "EUR",
+        items: [{
+          lineId: "line-wraps",
+          productId: "gid://shopify/Product/60",
+          productTitle: "Bandes de boxe Venum Kontact Evo Amazonia Reborn - Noir/Gris",
+          variantId: "gid://shopify/ProductVariant/602",
+          variantTitle: "4,5 m / Noir/Gris",
+          quantity: 2,
+        }],
+      },
+      messages: [{ role: "user", content }],
+    });
+
+    const proposal = await buildCartToolActionProposal(request);
+
+    expect(proposal?.payload.actionType).toBe("swap_variant");
+    if (proposal?.payload.actionType === "swap_variant") {
+      expect(proposal.payload.newMerchandiseId).toBe("gid://shopify/ProductVariant/601");
+      expect(proposal.payload.quantity).toBe(2);
+    }
+  });
+
+  it.each([
     "Mets le pantalon en taille inconnue.",
     "Mets le pantalon en M.",
     "Passe la taille du pantalon a 42.",
@@ -573,6 +608,74 @@ describe("cart tool proposal inference", () => {
         { lineId: "line-jacket", quantity: 1 },
       ]);
     }
+  });
+
+  describe("multi-line quantity requests", () => {
+    const threeLineCart = {
+      cartId: "gid://shopify/Cart/123",
+      currencyCode: "EUR",
+      items: [
+        { lineId: "l-gloves", productId: "gid://shopify/Product/10", productTitle: "Gants de boxe Venum Elite - Noir", variantId: "gid://shopify/ProductVariant/101", variantTitle: "12 oz", quantity: 2 },
+        { lineId: "l-shin", productId: "gid://shopify/Product/20", productTitle: "Protège-tibias Venum Contender 1.5 - Noir/Blanc", variantId: "gid://shopify/ProductVariant/201", variantTitle: "M", quantity: 2 },
+        { lineId: "l-short", productId: "gid://shopify/Product/30", productTitle: "Shorts Venum Attack 90 - Bleu Nuit", variantId: "gid://shopify/ProductVariant/301", variantTitle: "M", quantity: 3 },
+      ],
+    };
+
+    const propose = (content: string) => buildCartToolActionProposal(
+      makeStorefrontChatRequest({ cart: threeLineCart, messages: [{ role: "user", content }] }),
+    );
+
+    it.each([
+      ["number before the product", "mets 1 protège-tibias et 3 gants"],
+      ["'en N' phrasing", "mets les protège-tibias en 1 exemplaire et les gants en 3 exemplaires"],
+      ["a decimal in the product title", "diminue la quantité des protège-tibias Venum Contender 1.5 à 1 et celle des gants à 3"],
+    ])("updates both products with %s", async (_label, content) => {
+      const proposal = await propose(content);
+
+      expect(proposal?.payload.actionType).toBe("change_quantity");
+      if (proposal?.payload.actionType === "change_quantity") {
+        expect(proposal.payload.changes).toEqual([
+          { lineId: "l-shin", quantity: 1 },
+          { lineId: "l-gloves", quantity: 3 },
+        ]);
+      }
+    });
+
+    it("does not let a short variant label match inside another word and hijack a directive", async () => {
+      const proposal = await propose("réduis les protège-tibias à 1 exemplaire et les shorts à 2 exemplaires");
+
+      if (proposal?.payload.actionType === "change_quantity") {
+        expect(proposal.payload.changes).toEqual([
+          { lineId: "l-shin", quantity: 1 },
+          { lineId: "l-short", quantity: 2 },
+        ]);
+      } else {
+        throw new Error("expected a change_quantity proposal");
+      }
+    });
+
+    it("applies one shared quantity to several products joined by 'et'", async () => {
+      const proposal = await propose("augmente la quantité du short et des gants à 2");
+
+      expect(proposal?.payload.actionType).toBe("change_quantity");
+      if (proposal?.payload.actionType === "change_quantity") {
+        expect(proposal.payload.changes).toEqual([
+          { lineId: "l-short", quantity: 2 },
+          { lineId: "l-gloves", quantity: 2 },
+        ]);
+      }
+    });
+
+    it("asks for clarification instead of proposing a partial change when one product is unknown", async () => {
+      const request = makeStorefrontChatRequest({
+        cart: threeLineCart,
+        messages: [{ role: "user", content: "mets les protège-tibias à 1 et les casques à 3" }],
+      });
+
+      const resolution = await resolveCartToolActionProposal(request);
+
+      expect(resolution.status).toBe("clarification");
+    });
   });
 
   it("uses positional fallback when a cart line has no productTitle for multi-item quantity update", async () => {

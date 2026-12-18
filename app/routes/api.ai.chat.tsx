@@ -117,7 +117,8 @@ function buildCompatibleActionIntro(latestMessage: string, count: number) {
 // contradicts the action card the shopper is asked to confirm.
 function buildCartMutationIntroText(action: CartToolAction | null, latestMessage: string) {
   const isFrench = /\b(mets|mettez|mettre|change|changer|modifie|modifier|passe|passer|diminue|augmente|retire|ajoute|remplace|taille|quantite|quantité|exemplaire)\b/i.test(latestMessage);
-  const afterLabel = action?.preview?.after;
+  // Multi-line previews are listed on the action card; the text stays generic.
+  const afterLabel = action?.preview?.after?.includes("\n") ? undefined : action?.preview?.after;
   const quantitySummary = action?.payload.actionType === "swap_variant"
     ? (isFrench ? ` Quantité conservée : ${action.payload.quantity}.` : ` Quantity preserved: ${action.payload.quantity}.`)
     : "";

@@ -20,14 +20,23 @@ describe("budget optimization candidate engine", () => {
     expect(result.items).toEqual([]);
   });
 
-  it.each(["Bandes de boxe", "Gants de boxe", "Protection dans un sac", "Unknown equipment"])("never proposes reducing %s", async (productTitle) => {
-    const result = await fetchBudgetOptimizationCandidates({
+  it.each(["Bandes de boxe", "Gants de boxe", "Protection dans un sac", "Unknown equipment"])  ("only proposes reducing extra units of %s, never the last one", async (productTitle) => {
+      const request = { requestId: "protection", shop: "test.myshopify.com", sessionKey: "session", targetBudgetAmount: 10, currencyCode: "EUR", requestedAt: new Date().toISOString() };
+      const multiple = await fetchBudgetOptimizationCandidates({
       shop: "test.myshopify.com",
-      request: { requestId: "protection", shop: "test.myshopify.com", sessionKey: "session", targetBudgetAmount: 10, currencyCode: "EUR", requestedAt: new Date().toISOString() },
-      cart: { currencyCode: "EUR", subtotal: "60", items: [{ lineId: "protected", productId: "protected", productTitle, quantity: 2, finalLinePrice: 60 }] },
+        request,
+        cart: { currencyCode: "EUR", subtotal: "60", items: [{ lineId: "protected", productId: "protected", productTitle, quantity: 3, finalLinePrice: 60 }] },
     });
-    expect(result.pricingUnavailable).not.toBe(true);
-    expect(result.items).toEqual([]);
+      expect(multiple.items).toHaveLength(2);
+      expect(multiple.items.every((candidate) => candidate.changeType === "defer")).toBe(true);
+
+      const single = await fetchBudgetOptimizationCandidates({
+        shop: "test.myshopify.com",
+        request,
+        cart: { currencyCode: "EUR", subtotal: "20", items: [{ lineId: "protected", productId: "protected", productTitle, quantity: 1, finalLinePrice: 20 }] },
+      });
+      expect(single.pricingUnavailable).not.toBe(true);
+      expect(single.items).toEqual([]);
   });
 
   it("reduces one rashguard using real discounted prices while preserving wraps and gloves", async () => {

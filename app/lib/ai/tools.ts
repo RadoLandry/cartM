@@ -49,7 +49,8 @@ function isBudgetOptimizationIntent(content: string) {
   }
 
   return BUDGET_CAP_PATTERN.test(normalized)
-    || (CART_REDUCTION_PATTERN.test(normalized) && /\b(panier|cart|total)\b/.test(normalized));
+    || (CART_REDUCTION_PATTERN.test(normalized)
+      && (/\b(panier|cart|total)\b/.test(normalized) || /(?:\ba|\bto)\s*\d/.test(normalized)));
 }
 
 function parseLocalizedBudgetAmount(rawValue: string) {
@@ -167,6 +168,13 @@ function buildLineMatchCandidates(item: StorefrontChatRequest["cart"]["items"][n
   return Array.from(candidates);
 }
 
+// Whole-word search so short variant labels ("m", "l") never match inside other words
+// (e.g. "exemplaire") and steal a quantity directive meant for another cart line.
+function findWholeWordIndex(text: string, candidate: string) {
+  const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.search(new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`));
+}
+
 function resolveTargetLine(
   input: StorefrontChatRequest,
   normalizedMessage: string,
@@ -184,7 +192,7 @@ function resolveTargetLine(
 
   for (const item of withLineId) {
     for (const candidate of buildLineMatchCandidates(item)) {
-      const index = normalizedMessage.indexOf(candidate);
+      const index = findWholeWordIndex(normalizedMessage, candidate);
       if (index < 0) {
         continue;
       }
@@ -216,9 +224,66 @@ function resolveTargetLine(
 
 // Non-global twin of the directive regex used below, for a cheap presence check
 // without matchAll's lastIndex state.
-const QUANTITY_DIRECTIVE_TEST_PATTERN = /[a-z0-9\s'/-]{1,80}?\s*(?:a|to|=)\s*\d{1,3}\b/;
+const QUANTITY_DIRECTIVE_SOURCE = String.raw`([a-z0-9\s'/.-]{1,80}?)\s*(?:a|to|=|\ben)\s*(\d{1,3})\b`;
+const QUANTITY_DIRECTIVE_TEST_PATTERN = new RegExp(QUANTITY_DIRECTIVE_SOURCE);
 
-function resolveExplicitQuantityTargets(input: StorefrontChatRequest, normalizedMessage: string) {
+type ExplicitQuantityTarget = {
+  line: StorefrontChatRequest["cart"]["items"][number];
+  quantity: number;
+  index: number;
+};
+
+// Handles phrasings without "à N" such as "mets 1 protège-tibias et 3 gants" or
+// "protège-tibias x1, gants x2": one segment per product, the number anywhere in it.
+function resolveSegmentQuantityTargets(input: StorefrontChatRequest, normalizedMessage: string): ExplicitQuantityTarget[] {
+  const segments = normalizedMessage
+    .replace(MONEY_AMOUNT_PATTERN, " ")
+    .split(/\s*(?:[,;&]|\bet\b|\band\b)\s*/);
+
+  const byLine = new Map<string, ExplicitQuantityTarget>();
+  segments.forEach((segment, index) => {
+    const cleaned = segment.replace(/\d+[.,]\d+/g, " ");
+    const quantityMatch = cleaned.match(/\bx\s*(\d{1,3})\b|\b(\d{1,3})\b/);
+    if (!quantityMatch) {
+      return;
+    }
+
+    const quantity = Number(quantityMatch[1] ?? quantityMatch[2]);
+    const context = cleaned.replace(quantityMatch[0], " ");
+    const line = resolveTargetLine(input, context, { requireMatch: true });
+    if (line && Number.isFinite(quantity)) {
+      byLine.set(line.lineId || line.productId, { line, quantity, index });
+    }
+  });
+
+  return Array.from(byLine.values());
+}
+
+// "le short et le casque a 2": one quantity shared by several products joined by a
+// conjunction. Each segment resolves to its own cart line.
+function resolveDirectiveContextLines(input: StorefrontChatRequest, context: string) {
+  const lines: StorefrontChatRequest["cart"]["items"][number][] = [];
+  for (const segment of context.split(/\s*(?:[,;&]|\bet\b|\band\b)\s*/)) {
+    const line = segment ? resolveTargetLine(input, segment, { requireMatch: true }) : undefined;
+    if (line && !lines.includes(line)) {
+      lines.push(line);
+    }
+  }
+
+  if (lines.length > 0) {
+    return lines;
+  }
+
+  const line = resolveTargetLine(input, context, { requireMatch: true });
+  return line ? [line] : [];
+}
+
+// `unresolved` counts directives that named a product matching no cart line, so the caller
+// can ask instead of proposing a partial change that silently drops part of the request.
+function resolveExplicitQuantityTargets(
+  input: StorefrontChatRequest,
+  normalizedMessage: string,
+): { targets: ExplicitQuantityTarget[]; unresolved: number } {
   const withLineId = input.cart.items.filter((item) => item.lineId || item.productId);
 
   interface ParsedDirective {
@@ -230,7 +295,7 @@ function resolveExplicitQuantityTargets(input: StorefrontChatRequest, normalized
 
   // Phase 1: extract all quantity directives and try title-based line matching.
   const parsed: ParsedDirective[] = [];
-  for (const directive of normalizedMessage.matchAll(/([a-z0-9\s'/-]{1,80}?)\s*(?:a|to|=)\s*(\d{1,3})\b/g)) {
+  for (const directive of normalizedMessage.matchAll(new RegExp(QUANTITY_DIRECTIVE_SOURCE, "g"))) {
     const context = directive[1]?.trim() ?? "";
     const parsedQuantity = Number(directive[2]);
     const directiveIndex = directive.index ?? 0;
@@ -239,16 +304,15 @@ function resolveExplicitQuantityTargets(input: StorefrontChatRequest, normalized
       continue;
     }
 
-    parsed.push({
-      context,
-      quantity: parsedQuantity,
-      index: directiveIndex,
-      line: resolveTargetLine(input, context, { requireMatch: true }),
-    });
+    const contextLines = resolveDirectiveContextLines(input, context);
+    for (const line of contextLines.length > 0 ? contextLines : [undefined]) {
+      parsed.push({ context, quantity: parsedQuantity, index: directiveIndex, line });
+    }
   }
 
   if (parsed.length === 0) {
-    return [];
+    const segmentTargets = resolveSegmentQuantityTargets(input, normalizedMessage);
+    return { targets: segmentTargets.length > 1 ? segmentTargets : [], unresolved: 0 };
   }
 
   // Phase 2: positional fallback — if some directives did not match a line by
@@ -275,9 +339,10 @@ function resolveExplicitQuantityTargets(input: StorefrontChatRequest, normalized
   // Phase 3: keep resolved directives only, deduplicate by line reference
   // (last explicit quantity in the message wins), then sort by message order.
   const resolved = parsed.filter((p): p is ParsedDirective & { line: NonNullable<ParsedDirective["line"]> } => Boolean(p.line));
+  const unresolved = parsed.length - resolved.length;
 
   if (resolved.length === 0) {
-    return [];
+    return { targets: [], unresolved };
   }
 
   const dedupedByLineId = new Map<string, (typeof resolved)[number]>();
@@ -286,9 +351,12 @@ function resolveExplicitQuantityTargets(input: StorefrontChatRequest, normalized
     dedupedByLineId.set(lineRef, update);
   }
 
-  return Array.from(dedupedByLineId.values())
-    .sort((left, right) => left.index - right.index)
-    .map(({ line, quantity, index }) => ({ line, quantity, index }));
+  return {
+    targets: Array.from(dedupedByLineId.values())
+      .sort((left, right) => left.index - right.index)
+      .map(({ line, quantity, index }) => ({ line, quantity, index })),
+    unresolved,
+  };
 }
 
 // Regex that captures a reference-relation phrase immediately before a cart-item name
@@ -323,7 +391,10 @@ function parseRequestedVariantId(rawMessage: string) {
   return gidMatch[0];
 }
 
-const SIZE_TOKEN = "(?:5xl|4xl|3xl|2xl|xxxxxl|xxxxl|xxxl|xxl|xxs|xl|xs|s|m|l|extra\\s+large|extra\\s+small|small|medium|large|\\d{1,3}(?:\\s*(?:oz|cm|mm))?)";
+const SIZE_TOKEN = "(?:5xl|4xl|3xl|2xl|xxxxxl|xxxxl|xxxl|xxl|xxs|xl|xs|s|m|l|extra\\s+large|extra\\s+small|small|medium|large|\\d{1,3}(?:[.,]\\d{1,2})?(?:\\s*(?:oz|cm|mm|m|kg|lb|ft))?)";
+
+// Splits a variant title into options without breaking decimal sizes such as "2,5 m".
+const VARIANT_OPTION_SEPARATOR = /[/|]|,(?!\d)|\s[-–]\s/;
 
 function parseRequestedVariantLabel(normalizedMessage: string) {
   const sizeToken = SIZE_TOKEN;
@@ -346,7 +417,9 @@ function normalizeVariantSizeLabel(label: string) {
     "4xl": "xxxxl",
     "5xl": "xxxxxl",
   };
-  return aliases[normalized] ?? normalized;
+  return aliases[normalized] ?? normalized
+    .replace(/(\d),(\d)/g, "$1.$2")
+    .replace(/(\d)\s+(oz|cm|mm|m|kg|lb|ft)\b/g, "$1$2");
 }
 
 function resolveSizeTargetLine(input: StorefrontChatRequest, message: string) {
@@ -467,7 +540,13 @@ function inferToolFromMessage(input: StorefrontChatRequest): CartToolInference |
   const hasQuantityIntent = /\b(quantity|quantite|increase|decrease|more|less|plus|moins|augmente|diminue|baisse|redui|mets|mettez|mettre|set|fixe|fixer|passe|passer)\b/.test(normalized)
     || (/\b(?:a|to|=)\s*\d{1,3}\b/.test(normalized) && /\b(?:exemplaire|piece|unite|quantity|quantite)\b/.test(normalized));
   if (hasQuantityIntent && targetLine) {
-    const explicitDirectives = resolveExplicitQuantityTargets(input, normalized);
+    const { targets: explicitDirectives, unresolved: unresolvedDirectives } = resolveExplicitQuantityTargets(input, normalized);
+
+    // Part of the request named a product that matches no cart line: ask rather than
+    // proposing a partial change that looks complete.
+    if (explicitDirectives.length > 0 && unresolvedDirectives > 0) {
+      return { clarification: { code: "TARGET_REQUIRED" } };
+    }
 
     // The message names a product with an explicit quantity (e.g. "le short a 2
     // exemplaires") but it didn't resolve to any cart line — don't silently
@@ -511,11 +590,12 @@ function inferToolFromMessage(input: StorefrontChatRequest): CartToolInference |
         ...(explicitChanges ? { changes: explicitChanges } : {}),
       },
       preview: {
+        // One "title xN" row per line, newline-separated; the widget renders each as its own row.
         before: explicitChanges
-          ? `${explicitChanges.length} items selected for quantity updates`
+          ? explicitDirectives.map((directive) => `${directive.line.productTitle || "Item"} x${directive.line.quantity}`).join("\n")
           : `${quantityTargetLine.productTitle || "Item"} x${quantityTargetLine.quantity}`,
         after: explicitChanges
-          ? `${explicitChanges.length} items will be updated`
+          ? explicitDirectives.map((directive) => `${directive.line.productTitle || "Item"} x${Math.max(1, directive.quantity)}`).join("\n")
           : `${quantityTargetLine.productTitle || "Item"} x${Math.max(1, quantity)}`,
       },
     };
@@ -560,11 +640,11 @@ async function resolveSwapVariantId(
     ) ?? [];
     const normalizedRequestedLabel = requestedVariantLabel ? normalizeVariantSizeLabel(requestedVariantLabel) : null;
     const currentOptions = (currentVariant?.title ?? currentVariantTitle ?? "")
-      .split(/[/|,]|\s[-–]\s/).map(normalizeVariantSizeLabel);
+      .split(VARIANT_OPTION_SEPARATOR).map(normalizeVariantSizeLabel);
     const sizeIndexes = currentOptions.flatMap((option, index) => new RegExp(`^${SIZE_TOKEN}$`).test(option) ? [index] : []);
     const alternative = normalizedRequestedLabel
       ? alternatives.find((variant) => {
-          const options = variant.title.split(/[/|,]|\s[-–]\s/).map(normalizeVariantSizeLabel);
+          const options = variant.title.split(VARIANT_OPTION_SEPARATOR).map(normalizeVariantSizeLabel);
           return sizeIndexes.length === 1 && options.length === currentOptions.length
             && options.every((option, index) => option === (index === sizeIndexes[0] ? normalizedRequestedLabel : currentOptions[index]));
         })

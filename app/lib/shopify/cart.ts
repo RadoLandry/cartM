@@ -291,7 +291,9 @@ export async function fetchBudgetOptimizationCandidates(
     const sourceLineId = item.lineId || item.productId;
     const quantity = Math.max(1, item.quantity);
     const usefulness = assessLineUsefulness(item);
-    if (usefulness.safetyCriticalImpact !== "none") continue;
+    const isProtective = usefulness.safetyCriticalImpact !== "none";
+    // Protective gear is never removed, but extra units beyond the first keep the protection intact.
+    if (isProtective && quantity <= 1) continue;
     const estimatedLineSavings = item.finalLinePrice!;
     const estimatedUnitSavings = Math.floor(estimatedLineSavings * 100 / quantity) / 100;
     if (estimatedUnitSavings <= 0) continue;
@@ -307,7 +309,7 @@ export async function fetchBudgetOptimizationCandidates(
           sourceProductId: item.productId,
           ...(item.variantId ? { sourceVariantId: item.variantId } : {}),
           estimatedSavings: estimatedUnitSavings,
-          safetyCriticalImpact: usefulness.safetyCriticalImpact,
+          safetyCriticalImpact: "none",
           rationale: `Reduce quantity of ${title} by 1 to lower total with minimal impact.`,
           disciplineFitScore: usefulness.disciplineFitScore,
           availability: "available",

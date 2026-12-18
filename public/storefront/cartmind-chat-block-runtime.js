@@ -620,11 +620,115 @@
 
       .cm-cart-summary {
         background: #f7f9fc;
-        padding: 12px 24px;
+        padding: 8px 24px;
         font-size: 12px;
         color: #4f5d75;
         border-bottom: 1px solid #edf1f7;
         line-height: 1.4;
+      }
+
+      .cm-cart-summary__head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 2px 0;
+        border: 0;
+        background: none;
+        cursor: pointer;
+        font: inherit;
+        text-align: left;
+      }
+
+      .cm-cart-summary__list {
+        margin-top: 8px !important;
+      }
+
+      .cm-cart-summary__list[hidden] {
+        display: none;
+      }
+
+      .cm-cart-summary__chevron {
+        margin-left: auto;
+        font-size: 9px;
+        color: #6b7c95;
+      }
+
+      .cm-cart-summary__title {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #14213d;
+      }
+
+      .cm-cart-summary__count {
+        border-radius: 999px;
+        background: #e3e9f3;
+        color: #14213d;
+        padding: 2px 8px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .cm-cart-summary__list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 6px;
+        max-height: 132px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+      }
+
+      .cm-cart-summary__item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px;
+        border: 1px solid #e3e7ef;
+        border-radius: 10px;
+        background: #ffffff;
+      }
+
+      .cm-cart-summary__name {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .cm-cart-summary__product {
+        font-size: 12px;
+        font-weight: 700;
+        color: #14213d;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
+
+      .cm-cart-summary__variant {
+        font-size: 11px;
+        color: #6b7c95;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .cm-cart-summary__qty {
+        flex: none;
+        min-width: 32px;
+        text-align: center;
+        border-radius: 999px;
+        background: #14213d;
+        color: #ffffff;
+        padding: 3px 8px;
+        font-size: 12px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
       }
 
       .cm-messages {
@@ -720,18 +824,141 @@
       }
 
       .cm-recommendation-block {
-        padding: 12px;
+        padding: 14px 12px 12px;
+        box-shadow: 0 1px 3px rgba(20, 33, 61, 0.06);
       }
 
       .cm-recommendation-block__header {
-        margin-bottom: 10px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .cm-recommendation-block__heading strong {
+        font-size: 13px;
+        margin-bottom: 2px;
+      }
+
+      .cm-recommendation-block__heading p {
+        line-height: 1.4;
+      }
+
+      .cm-recommendation-counter {
+        flex: none;
+        border-radius: 999px;
+        background: #eef2f8;
+        color: #40516d;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
       }
 
       .cm-recommendation-slider-shell {
+        position: relative;
+        min-width: 0;
+      }
+
+      .cm-recommendation-slider-shell .cm-slider-nav {
+        position: absolute;
+        top: calc(50% - 24px);
+        z-index: 2;
+        width: 30px;
+        height: 30px;
+        box-shadow: 0 2px 8px rgba(20, 33, 61, 0.18);
+      }
+
+      .cm-recommendation-slider-shell .cm-slider-nav[data-action$="prev"] { left: 6px; }
+      .cm-recommendation-slider-shell .cm-slider-nav[data-action$="next"] { right: 6px; }
+
+      .cm-recommendation-slider-shell .cm-slider-nav:disabled {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .cm-recommendation-dots {
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 10px;
+      }
+
+      .cm-recommendation-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #d3dae6;
+        transition: width 0.2s ease, background 0.2s ease;
+      }
+
+      .cm-recommendation-dot--active {
+        width: 18px;
+        background: #14213d;
+      }
+
+      .cm-size-summary {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 12px;
+        border-left: 3px solid #1f9d55;
+      }
+
+      .cm-size-summary--warning {
+        border-left-color: #d97706;
+        background: #fffaf0;
+      }
+
+      .cm-size-summary__icon {
+        flex: none;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: #e6f6ec;
+        color: #1f9d55;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .cm-size-summary--warning .cm-size-summary__icon {
+        background: #fdebcf;
+        color: #b45309;
+      }
+
+      .cm-size-summary__body {
+        min-width: 0;
+      }
+
+      .cm-guidance-card .cm-size-summary__list {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
         display: grid;
-        grid-template-columns: 32px minmax(0, 1fr) 32px;
-        gap: 8px;
-        align-items: stretch;
+        gap: 6px;
+      }
+
+      .cm-size-summary__list li {
+        position: relative;
+        padding-left: 14px;
+        font-size: 12px;
+        line-height: 1.45;
+        color: #14213d;
+      }
+
+      .cm-size-summary__list li::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 6px;
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: #9aa8bf;
       }
 
       .cm-recommendation-slider,
@@ -742,7 +969,7 @@
 
       .cm-recommendation-slider {
         grid-auto-flow: column;
-        grid-auto-columns: minmax(230px, 88%);
+        grid-auto-columns: 100%;
         overflow-x: auto;
         overscroll-behavior-x: contain;
         scroll-snap-type: x mandatory;
@@ -766,7 +993,7 @@
       }
 
       .cm-recommendation-media {
-        aspect-ratio: 4 / 3;
+        aspect-ratio: 16 / 11;
         background: #f7f9fc;
         border-bottom: 1px solid #edf1f7;
         display: flex;
@@ -798,10 +1025,25 @@
       }
 
       .cm-recommendation-title {
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 800;
         color: #14213d;
         line-height: 1.35;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .cm-recommendation-card .cm-action-buttons {
+        margin-top: auto;
+        padding-top: 4px;
+      }
+
+      .cm-recommendation-card .cm-action-button {
+        width: 100%;
+        padding: 9px 12px;
+        font-size: 12px;
       }
 
       .cm-recommendation-meta,
@@ -869,6 +1111,123 @@
         margin: 6px 0 0;
         font-size: 12px;
         color: #40516d;
+      }
+
+      .cm-action-card__header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .cm-action-card__header strong {
+        margin: 0;
+        font-size: 13px;
+      }
+
+      .cm-action-card__icon {
+        flex: none;
+        width: 24px;
+        height: 24px;
+        border-radius: 8px;
+        background: #eef2f8;
+        color: #14213d;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .cm-action-card p.cm-action-card__text {
+        margin: 0 0 8px;
+      }
+
+      .cm-action-diff {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        gap: 8px;
+        align-items: center;
+        padding: 10px;
+        border-radius: 10px;
+        background: #f7f9fc;
+        border: 1px solid #edf1f7;
+      }
+
+      .cm-action-diff__label {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #6b7c95;
+      }
+
+      .cm-action-diff__rows {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 4px;
+      }
+
+      .cm-action-diff__rows li {
+        font-size: 12px;
+        line-height: 1.35;
+        color: #40516d;
+        overflow-wrap: anywhere;
+      }
+
+      .cm-action-diff__rows--before li {
+        text-decoration: line-through;
+        text-decoration-color: #b8c2d4;
+      }
+
+      .cm-action-diff__rows--after li {
+        color: #14213d;
+        font-weight: 700;
+      }
+
+      .cm-action-diff__arrow {
+        color: #94a3b8;
+        font-size: 16px;
+      }
+
+      @media (max-width: 360px) {
+        .cm-action-diff {
+          grid-template-columns: 1fr;
+        }
+
+        .cm-action-diff__arrow {
+          transform: rotate(90deg);
+          justify-self: center;
+        }
+      }
+
+      .cm-action-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 10px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .cm-action-badge--success { background: #e6f6ec; color: #17794a; }
+      .cm-action-badge--muted { background: #eef2f8; color: #5b6c88; }
+      .cm-action-badge--error { background: #fff1f0; color: #cf1322; }
+
+      .cm-action-card--executed { border-color: #bfe5cf; }
+      .cm-action-card--declined,
+      .cm-action-card--expired { opacity: 0.8; }
+
+      .cm-action-card .cm-action-buttons .cm-action-button {
+        flex: 1;
+        padding: 9px 12px;
+        font-size: 12px;
       }
 
       .cm-action-media {
@@ -1421,21 +1780,24 @@
       const body = items.length > 1
         ? `
           <div class="cm-recommendation-slider-shell">
-            <button class="cm-slider-nav" type="button" data-action="recommendation-slider-prev" aria-label="Produit recommandé précédent">&lsaquo;</button>
-            <div class="cm-recommendation-slider" data-role="recommendation-slider">${cards}</div>
+            <button class="cm-slider-nav" type="button" data-action="recommendation-slider-prev" aria-label="Produit recommandé précédent" disabled>&lsaquo;</button>
+            <div class="cm-recommendation-slider" data-role="recommendation-slider" tabindex="0" aria-label="Actions recommandées">${cards}</div>
             <button class="cm-slider-nav" type="button" data-action="recommendation-slider-next" aria-label="Produit recommandé suivant">&rsaquo;</button>
           </div>
+          <div class="cm-recommendation-dots" aria-hidden="true">${items.map((_, index) => `<span class="cm-recommendation-dot${index === 0 ? " cm-recommendation-dot--active" : ""}"></span>`).join("")}</div>
         `
         : `<div class="cm-recommendation-grid">${cards}</div>`;
+      const counter = items.length > 1 ? `<span class="cm-recommendation-counter" data-role="recommendation-counter" aria-live="polite">1 / ${items.length}</span>` : "";
 
-      return `<div class="cm-guidance-card cm-recommendation-block"><div class="cm-recommendation-block__header"><strong>${escapeHtml(block.title)}</strong><p>${escapeHtml(block.summary)}</p></div>${body}</div>`;
+      return `<div class="cm-guidance-card cm-recommendation-block"><div class="cm-recommendation-block__header"><div class="cm-recommendation-block__heading"><strong>${escapeHtml(block.title)}</strong><p>${escapeHtml(block.summary)}</p></div>${counter}</div>${body}</div>`;
     }
 
     if (block.type === "size_summary") {
       const highlights = Array.isArray(block.highlights)
         ? block.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
         : "";
-      return `<div class="cm-guidance-card"><strong>${escapeHtml(block.title)}</strong><p>${escapeHtml(block.summary)}</p>${highlights ? `<ul>${highlights}</ul>` : ""}</div>`;
+      const needsReview = /corriger|review|inconsist|incoh[ée]rent(?!es)/i.test(String(block.title || ""));
+      return `<div class="cm-guidance-card cm-size-summary${needsReview ? " cm-size-summary--warning" : ""}"><span class="cm-size-summary__icon" aria-hidden="true">${needsReview ? "!" : "&#10003;"}</span><div class="cm-size-summary__body"><strong>${escapeHtml(block.title)}</strong><p>${escapeHtml(block.summary)}</p>${highlights ? `<ul class="cm-size-summary__list">${highlights}</ul>` : ""}</div></div>`;
     }
 
     if (block.type === "comparison_table") {
@@ -1782,6 +2144,59 @@
     });
   }
 
+  const ACTION_CARD_LABELS = {
+    add: { icon: "+", title: "Ajouter au panier" },
+    remove: { icon: "\u2212", title: "Retirer du panier" },
+    change_quantity: { icon: "#", title: "Modifier la quantit\u00e9" },
+    swap_variant: { icon: "\u21c4", title: "Changer la taille / variante" },
+    budget_optimization_select: { icon: "\u20ac", title: "Confirmer le plan budg\u00e9taire" },
+  };
+
+  const ACTION_STATUS_BADGES = {
+    executed: { tone: "success", label: "Appliqu\u00e9", icon: "\u2713" },
+    declined: { tone: "muted", label: "Ignor\u00e9", icon: "\u2715" },
+    expired: { tone: "muted", label: "Proposition expir\u00e9e", icon: "\u231b" },
+    failed: { tone: "error", label: "\u00c9chec", icon: "!" },
+  };
+
+  function renderActionRows(text, modifier) {
+    return String(text || "")
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => `<li>${escapeHtml(line.trim())}</li>`)
+      .join("")
+      .replace(/^(.+)$/, `<ul class="cm-action-diff__rows cm-action-diff__rows--${modifier}">$1</ul>`);
+  }
+
+  function renderActionDiff(preview, isBudgetAction) {
+    if (!preview || !preview.before || isBudgetAction) {
+      return "";
+    }
+
+    return `
+      <div class="cm-action-diff">
+        <div class="cm-action-diff__col"><span class="cm-action-diff__label">Avant</span>${renderActionRows(preview.before, "before")}</div>
+        <span class="cm-action-diff__arrow" aria-hidden="true">&rarr;</span>
+        <div class="cm-action-diff__col"><span class="cm-action-diff__label">Apr\u00e8s</span>${renderActionRows(preview.after, "after")}</div>
+      </div>
+    `;
+  }
+
+  function renderActionStatusBadge(action, state) {
+    const status = state.actionStatusById && state.actionStatusById[action.actionId];
+    if (!status || status.status === "proposed") {
+      return "";
+    }
+
+    const badge = ACTION_STATUS_BADGES[status.status];
+    if (!badge) {
+      return `<p class="cm-action-status">${escapeHtml(status.status)}${status.summary ? ` - ${escapeHtml(status.summary)}` : ""}</p>`;
+    }
+
+    const detail = status.status === "executed" ? "" : status.summary;
+    return `<div class="cm-action-badge cm-action-badge--${badge.tone}" role="status"><span aria-hidden="true">${badge.icon}</span><span>${escapeHtml(badge.label)}${detail ? ` \u00b7 ${escapeHtml(detail)}` : ""}</span></div>`;
+  }
+
   function renderActionProposal(action, state) {
     if (!action || !action.payload) {
       return "";
@@ -1822,15 +2237,22 @@
           </div>
         `;
 
+    const labels = ACTION_CARD_LABELS[action.payload.actionType] || { icon: "\u2022", title: action.toolName || "Cart action" };
+    const diffHtml = renderActionDiff(action.preview, isBudgetAction);
+    const description = diffHtml ? "" : describeCartAction(action);
+
     return `
-      <div class="cm-action-card">
-        <strong>${escapeHtml(isBudgetAction ? "Confirmer le plan budgetaire" : action.toolName || "Cart action")}</strong>
-        <p>${escapeHtml(describeCartAction(action))}</p>
+      <div class="cm-action-card${isResolved ? ` cm-action-card--${status.status}` : ""}">
+        <div class="cm-action-card__header">
+          <span class="cm-action-card__icon" aria-hidden="true">${labels.icon}</span>
+          <strong>${escapeHtml(labels.title)}</strong>
+        </div>
+        ${description ? `<p class="cm-action-card__text">${escapeHtml(description)}</p>` : ""}
         ${imageHtml}
-        ${action.preview && action.preview.before ? `<p class="cm-action-preview">Before: ${escapeHtml(action.preview.before)}</p>` : ""}
-        ${!isBudgetAction && action.preview && action.preview.after ? `<p class="cm-action-preview">After: ${escapeHtml(action.preview.after)}</p>` : ""}
+        ${diffHtml}
+        ${!diffHtml && !isBudgetAction && action.preview && action.preview.before ? `<p class="cm-action-preview">Avant : ${escapeHtml(action.preview.before)}</p>` : ""}
         ${previewHtml}
-        ${renderActionStatus(action, state)}
+        ${renderActionStatusBadge(action, state)}
         ${buttonsHtml}
       </div>
     `;
@@ -2627,9 +3049,21 @@
     const subtitle = totalItems > 0
       ? `${totalItems} item${totalItems > 1 ? "s" : ""} detected in cart`
       : "Waiting for cart items";
+    const cartSummaryOpen = Boolean(state.cartSummaryOpen);
     const cartLines = totalItems > 0
-      ? state.cart.items.slice(0, 3).map((item) => `${escapeHtml(item.productTitle || "Product")} x${escapeHtml(item.quantity)}`).join("<br>")
-      : "Add at least one product to enable cart-aware answers.";
+      ? `
+        <button class="cm-cart-summary__head" type="button" data-action="toggle-cart-summary" aria-expanded="${cartSummaryOpen}" title="${cartSummaryOpen ? "R\u00e9duire" : "Voir les produits"}">
+          <span class="cm-cart-summary__title">Votre panier</span>
+          <span class="cm-cart-summary__count">${totalItems} article${totalItems > 1 ? "s" : ""}</span>
+          <span class="cm-cart-summary__chevron" aria-hidden="true">${cartSummaryOpen ? "&#9650;" : "&#9660;"}</span>
+        </button>
+        ${cartSummaryOpen ? `<ul class="cm-cart-summary__list">` : `<ul class="cm-cart-summary__list" hidden>`}${state.cart.items.map((item) => `
+          <li class="cm-cart-summary__item">
+            <span class="cm-cart-summary__name"><span class="cm-cart-summary__product" title="${escapeHtml(item.productTitle || "Produit")}">${escapeHtml(item.productTitle || "Produit")}</span>${item.variantTitle && item.variantTitle !== "Default Title" ? `<span class="cm-cart-summary__variant">${escapeHtml(item.variantTitle)}</span>` : ""}</span>
+            <span class="cm-cart-summary__qty" aria-label="Quantit\u00e9 ${escapeHtml(item.quantity)}">&times;${escapeHtml(item.quantity)}</span>
+          </li>`).join("")}</ul>
+      `
+      : "Ajoutez au moins un produit pour activer les r\u00e9ponses bas\u00e9es sur le panier.";
     const messagesHtml = state.messages.map((message) => `
       <article class="cm-message cm-message--${escapeHtml(message.role)}${hasProductSuggestions(message) ? " cm-message--wide" : ""}" data-message-id="${escapeHtml(message.id || "")}">
         <span class="cm-message__label">${message.role === "assistant" ? "CartMind" : "You"}</span>
@@ -2749,6 +3183,11 @@
       });
     }
 
+    instance.mountNode.querySelector('[data-action="toggle-cart-summary"]')?.addEventListener("click", () => {
+      state.cartSummaryOpen = !state.cartSummaryOpen;
+      render(instance);
+      instance.mountNode.querySelector('[data-action="toggle-cart-summary"]')?.focus();
+    });
     instance.mountNode.querySelector('[data-action="toggle-history"]')?.addEventListener("click", () => {
       state.historyOpen = !state.historyOpen;
       render(instance);
@@ -2829,6 +3268,30 @@
     }
 
     if (sliderButtons && sliderButtons.length > 0) {
+      instance.mountNode.querySelectorAll('[data-role="recommendation-slider"]').forEach((slider) => {
+        const shell = slider.closest(".cm-recommendation-slider-shell");
+        const block = slider.closest(".cm-recommendation-block");
+        const cards = slider.querySelectorAll(".cm-recommendation-card");
+        const dots = block ? block.querySelectorAll(".cm-recommendation-dot") : [];
+        const counter = block ? block.querySelector('[data-role="recommendation-counter"]') : null;
+        const prev = shell ? shell.querySelector('[data-action="recommendation-slider-prev"]') : null;
+        const next = shell ? shell.querySelector('[data-action="recommendation-slider-next"]') : null;
+        const sync = () => {
+          const width = cards[0] ? cards[0].getBoundingClientRect().width + 12 : slider.clientWidth;
+          const index = Math.max(0, Math.min(cards.length - 1, Math.round(slider.scrollLeft / Math.max(width, 1))));
+          dots.forEach((dot, dotIndex) => dot.classList.toggle("cm-recommendation-dot--active", dotIndex === index));
+          if (counter) counter.textContent = `${index + 1} / ${cards.length}`;
+          if (prev) prev.disabled = index === 0;
+          if (next) next.disabled = index >= cards.length - 1;
+        };
+        slider.addEventListener("scroll", sync, { passive: true });
+        slider.addEventListener("keydown", (event) => {
+          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+            event.preventDefault();
+            (event.key === "ArrowRight" ? next : prev)?.click();
+          }
+        });
+      });
       sliderButtons.forEach((button) => {
         button.addEventListener("click", () => {
           const shell = button.closest(".cm-product-slider-shell") || button.closest(".cm-compatible-slider-shell") || button.closest(".cm-recommendation-slider-shell");

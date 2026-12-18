@@ -23,6 +23,11 @@ export function buildBudgetOptimizationSummary(result: BudgetOptimizationResult,
     const quantity = candidate.changeType === "remove" ? 0 : Math.max(0, (item?.quantity ?? count) - count);
     return `${title} : ${item?.quantity ?? "?"} -> ${quantity}`;
   }).join("; ");
+  if (result.projectedGapAmount > 0) {
+    return french
+      ? `${totals} Le budget ne peut pas etre atteint sans retirer des protections ou des articles essentiels. Reduction partielle possible : ${details}. Economie estimee : ${money(result.baselineSubtotal - result.projectedSubtotal)}. Nouveau sous-total estime : ${money(result.projectedSubtotal)}, soit ${money(result.projectedGapAmount)} au-dessus du budget. Appliquer cette reduction partielle est optionnel ; sinon, indiquez quels articles sont facultatifs ou augmentez le budget. Sous reserve du recalcul des promotions par Shopify. Aucun changement sans votre confirmation.`
+      : `${totals} This budget cannot be reached without removing protective or essential items. Partial reduction available: ${details}. Estimated savings: ${money(result.baselineSubtotal - result.projectedSubtotal)}. Estimated new subtotal: ${money(result.projectedSubtotal)}, still ${money(result.projectedGapAmount)} over budget. Applying this partial reduction is optional; otherwise tell me which items are optional or raise the budget. Subject to Shopify recalculating promotions. No changes without your confirmation.`;
+  }
   return french
     ? `${totals} Proposition : ${details}. Economie estimee : ${money(result.baselineSubtotal - result.projectedSubtotal)}. Nouveau sous-total estime : ${money(result.projectedSubtotal)}. Les protections sont conservees. ${result.projectedGapAmount > 0 ? `Le budget reste depasse de ${money(result.projectedGapAmount)}. ` : ""}Sous reserve du recalcul des promotions par Shopify. Aucun changement sans votre confirmation.`
     : `${totals} Proposed changes: ${details}. Estimated savings: ${money(result.baselineSubtotal - result.projectedSubtotal)}. Estimated new subtotal: ${money(result.projectedSubtotal)}. Protective equipment is preserved. ${result.projectedGapAmount > 0 ? `Still over budget by ${money(result.projectedGapAmount)}. ` : ""}Subject to Shopify recalculating promotions. Review the proposed changes below, then choose whether to apply or decline.`;
